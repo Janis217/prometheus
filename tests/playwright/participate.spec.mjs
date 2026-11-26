@@ -618,8 +618,7 @@ test("participants recover access across devices and receive only their active p
     recoveryPage.waitForEvent("popup"),
     surveyLink.click(),
   ]);
-  await surveyPage.waitForLoadState("domcontentloaded");
-  expect(surveyPage.url()).toBe(surveyUrl);
+  await surveyPage.waitForURL(surveyUrl, { waitUntil: "domcontentloaded" });
   await surveyPage.close();
   await recoveryPage.setViewportSize({ width: 390, height: 844 });
   const phaseThreeMobileOverflow = await recoveryPage.evaluate(() => ({

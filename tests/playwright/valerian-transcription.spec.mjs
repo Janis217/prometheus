@@ -749,7 +749,8 @@ test("conversation pace supports keyboard choice, retained reconnect settings an
   await page.getByTestId("live-transcription-settings-toggle").click();
   const preset = page.getByTestId("transcription-turn-preset");
   await expect(preset).toHaveValue("pause_tolerant");
-  await preset.focus(); await preset.press("Home"); await preset.press("Enter");
+  await preset.focus();
+  await preset.press("u");
   await expect(preset).toHaveValue("ultra_responsive");
   await expect(preset.locator("option:checked")).toHaveText("Ultra Responsive (0.5 s pause, minimal delay)");
   await expect(page.getByTestId("transcription-turnDetection-silenceDurationSeconds")).toHaveValue("0.5");

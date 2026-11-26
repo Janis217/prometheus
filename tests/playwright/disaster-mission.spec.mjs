@@ -49,7 +49,9 @@ for (const scenario of ["success", "missing", "unsafe"]) {
       expect(issued.status()).toBe(201); const credential = await issued.json();
       await page.getByText("Mission supervisor review", { exact: true }).click();
       await page.getByTestId("mission-review-load").click();
-      await expect(page.getByTestId("mission-review-summary")).toContainText("platformSafety");
+      const summary = page.getByTestId("mission-review-summary");
+      await expect.poll(async () => JSON.parse((await summary.textContent()) || "null")).toEqual(result);
+      await expect(page.getByTestId("mission-review-load")).toBeEnabled();
       await page.getByTestId("mission-review-token").fill(credential.token);
       await page.locator('[data-decision="approve"]').click();
       await expect(page.getByTestId("mission-review-status")).toContainText("Recorded: approve");

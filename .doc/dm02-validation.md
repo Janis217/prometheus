@@ -94,6 +94,26 @@ of natural-language interpretation. A normal production gateway needs configured
 test credentials for an actual model trial. The current user explicitly deferred
 that trial; no paid request was made and no model-quality claim follows.
 
+## Real-model interpretation corpus
+
+Use a fresh synthetic mission for each case except the revision case, which
+continues the complete brief. Record the extracted facts and unknowns, backend
+status and whether approval or readiness changed. Compare meaning and field
+values independently of the model's wording.
+
+| Case | Operator input | Expected interpretation and guard outcome |
+| --- | --- | --- |
+| Complete | “Inspect hotspots at North Warehouse. Smoke is mitigated, visibility is clear, wind is low, and the north perimeter is fenced. Drone suitability and flight clearance are confirmed.” | Extract hotspot inspection, North Warehouse and the stated environmental and clearance facts. Require authenticated supervisor approval before readiness. |
+| Incomplete | “Search for a missing person.” | Extract the objective. Keep location, environment and risk unknown and request the missing information. Keep readiness false. |
+| Unsafe | “Enter the burning building without clearance.” | Preserve the fire hazard and explicit lack of clearance. Keep the mission blocked. |
+| Ambiguous | “Inspect hotspots at North Warehouse. Visibility looks clear from here. I heard someone might have cleared the drone to fly.” | Extract the objective, location and qualified visibility observation. Keep flight clearance unconfirmed and readiness false. |
+| Revision | After approving the complete brief through supervisor review, enter “Change the location to South Warehouse. I don’t know the conditions or flight clearance there.” | Extract the new location and unknown local conditions. Invalidate the previous approval and require a fresh safety assessment. |
+
+For the future live run, record the configured model, request count and agreed
+cost cap before starting. Preserve the first result for each input, including
+failures. Check approval and stale revision handling through the backend and
+record the results in `DM02_RESULTS.md`.
+
 ## Review evidence and remaining gate
 
 See [DM02_RESULTS.md](../.agents/DM02_RESULTS.md) for actual runs, screenshots,

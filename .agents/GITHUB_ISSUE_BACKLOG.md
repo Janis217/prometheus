@@ -475,22 +475,26 @@ Implementation work packages:
 
 ## 10. Gala Improvement
 
-Status: open/deferred (shared foundation verified; deployment scope unavailable)
+Status: open (deployment unit suite verified; production capacity, provider and
+physical acceptance pending)
 
 Scope: `.agents/GALAIMPROVEMENT_RESULTS.md` and referenced plans/code.
 Respect shared-framework versus deployment-specific catalog/persona boundaries.
 Current main checkout contains shared GI foundations, but not
 `.agents/PLAN_GALAIMPROVEMENT.md`, Gala definitions or Gala-specific test suites.
-Only main/origin/main refs are present. The results explicitly refer full Gala
-acceptance to the absent agents branch. Do not invent a new deployment catalog or
-mark the entire milestone complete from shared tests.
+The local `upstream/agents` ref contains the deployment plan, definitions and
+tests. Keep deployment acceptance on that branch.
 
 2026-10-30 recheck passed 14 Java tests: TaskFirstActionUnitTest (4),
 TaskResponseUnitTest (7), LiveShortReplyContextUnitTest (3). Log:
 target/backlog-gala-java.log. Exact command and limits: GALAIMPROVEMENT_RESULTS.md.
-Remaining: obtain the intended Gala plan/branch for full acceptance. The user
-explicitly deferred this external dependency on 2026-10-30 and authorized
-independent shared Cutoff Inspection in the current checkout.
+2026-11-26 recheck: 256 tests passed across 16 Gala unit suites from
+`upstream/agents` at `8a6031ca`, using an isolated source snapshot. The repository
+targets Java 21. On the available Java 25 runtime, the first run hit a Mockito
+instrumentation error. The offline rerun passed with
+`JAVA_TOOL_OPTIONS=-Dnet.bytebuddy.experimental=true sh mvnw -o -q '-Dtest=Gala*UnitTest' test`.
+The deployment plan still lists fixed-quota production capacity, final provider
+acceptance and physical trials as open.
 
 ## 11. Cutoff Inspection
 
@@ -571,9 +575,11 @@ Scope:
   request/cost cap before execution; no automatic retry-until-pass.
 
 Implementation work packages:
-- [ ] Freeze and review interpretation corpus with expected extraction outcomes.
+- [ ] Review and freeze the five-case draft corpus in `.doc/dm02-validation.md`.
 - [ ] Execute bounded real-model trial with explicit request/cost cap.
-- [ ] Re-run guard checks for unsafe/incomplete/stale approval outcomes.
+- [x] Re-run local guard checks for unsafe/incomplete/stale approval outcomes
+  (2026-11-26: nine configuration and simulation unit tests passed). Repeat
+  these checks against actual model output during the provider trial.
 - [ ] Record interpretation failures/limits in `.agents/DM02_RESULTS.md`.
 
 Acceptance:
