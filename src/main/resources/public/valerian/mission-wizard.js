@@ -18,6 +18,26 @@ const questions = [
   ['operatingConditions','What operating conditions and stop rules apply?'],
   ['safetyAssessment','Have hazards, mitigations, robot suitability and applicable clearances been assessed?', ['unknown','safe','unsafe']],
 ];
+const questionHelp = {
+  missionType: 'Choose the kind of work the robot should do. Fire hotspot inspection checks for signs of fire. Missing person search looks for a person. Rubble assessment documents debris. The room simulator runs printed fire indicator inspection.',
+  objective: 'Describe what would count as a completed task. Examples include “Find printed fire indicator” or “Check the marked alcove for a mannequin.” The room simulator supports the printed indicator objective.',
+  location: 'Name the place someone should recognize in the mission record. Examples include “R-204” and “North Warehouse.” Choose the actual simulation layout separately under Saved room.',
+  environment: 'Choose the terrain the robot will encounter. Examples include a level classroom (Indoor flat), a room with debris (Indoor rubble), and an open yard (Outdoor open). The room simulator uses indoor flat terrain.',
+  robot: 'The planner recommends a robot based on the terrain. It pairs flat rooms with the ground robot, indoor rubble with the dog robot, and open outdoor areas with the drone.',
+  priority: 'Record the urgency for someone reviewing the mission. Use Low for a routine demo, Medium for a scheduled inspection, High for a time-sensitive review, or Critical for immediate attention. Priority does not change simulation speed.',
+  searchBoundary: 'Describe where the search should stop. Examples include “R-204 interior only” and “Inside the taped perimeter.” The saved room sets the navigable area in simulation.',
+  risks: 'List known hazards, or say what remains unknown. Examples include “Printed image only, no actual fire,” “Loose debris near the doorway,” and “Visibility unknown.”',
+  operatingConditions: 'Record the conditions and stop rules someone should review. For example, “Start only with a clear room. Stop on loss of communication.” These notes do not configure automatic stop rules in the simulator.',
+  safetyAssessment: 'Choose Unknown if checks are pending, Safe if hazards and mitigations have been assessed and applicable clearances are in place, or Unsafe if a hazard remains unresolved.',
+  communications: 'Check whether the operator and robot can maintain contact. For example, choose Confirmed after a successful link check, Failed if the link drops, or Unknown if it has not been checked.',
+  safeStandoff: 'Check whether the required distance from a hazard can be maintained. For example, choose Confirmed if a marked exclusion zone can be respected, Failed if access crosses it, or Unknown if the distance is unverified.',
+  platformSuitability: 'Check that the selected robot fits the task. For example, choose Confirmed for a ground robot suited to a level classroom, Failed if it lacks a required capability, or Unknown if capability is unverified.',
+  accessClearance: 'Check whether entry into the area is permitted. Choose Confirmed if the area owner granted access, Failed if access was denied, or Unknown if permission is pending.',
+  terrainSuitability: 'Check whether the robot can traverse the intended surface. Choose Confirmed for a verified passable floor, Failed if steps or debris block it, or Unknown if the route has not been checked.',
+  structuralClearance: 'Check whether the area has been cleared for entry. Choose Confirmed if clearance is documented, Failed if entry was ruled out, or Unknown if assessment is pending.',
+  flightClearance: 'Check whether flight in the proposed area is authorized. Choose Confirmed if permission covers the planned flight, Failed if permission was denied, or Unknown if it is pending.',
+  weatherEnvelope: 'Check weather against the selected platform’s operating limits. Choose Confirmed if measured conditions are within limits, Failed if a limit is exceeded, or Unknown if conditions are unverified.',
+};
 export function mountMissionWizard(root, {save, getMission, getSavedMission=()=>null,compact=false,onCancel=()=>{}}) {
   let fields = {}, evidence = {}, robot = '', step = 0, expectedRevision = 0, roomDraft=null;
   root.innerHTML = `<div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-primary" data-testid="mission-create">Create task</button>
@@ -76,7 +96,27 @@ export function mountMissionWizard(root, {save, getMission, getSavedMission=()=>
         }
       } else { control.maxLength = 300; control.type = 'text'; }
       control.required = true; control.value = key === 'robot' ? robot : fields[key] ?? evidence[key] ?? '';
-      form.append(title, control);
+      const questionRow = document.createElement('div');
+      questionRow.className = 'd-flex align-items-baseline gap-2 mb-2';
+      title.classList.add('mb-0');
+      const helpButton = document.createElement('button');
+      helpButton.type = 'button';
+      helpButton.className = 'btn btn-outline-ink btn-sm rounded-circle flex-shrink-0';
+      helpButton.textContent = '?';
+      helpButton.setAttribute('aria-label', `Help for ${question}`);
+      helpButton.setAttribute('aria-expanded', 'false');
+      const help = document.createElement('p');
+      help.id = 'mission-answer-help';
+      help.className = 'small mb-2';
+      help.hidden = true;
+      help.textContent = questionHelp[key];
+      helpButton.setAttribute('aria-controls', help.id);
+      helpButton.onclick = () => {
+        help.hidden = !help.hidden;
+        helpButton.setAttribute('aria-expanded', String(!help.hidden));
+      };
+      questionRow.append(title, helpButton);
+      form.append(questionRow, help, control);
       if (key === 'robot') {
         const hint = document.createElement('p'); hint.className = 'small'; hint.textContent = `Recommended: ${robots[fields.environment]}. Other terrain/robot combinations are not supported by this planner.`; form.append(hint);
       }
