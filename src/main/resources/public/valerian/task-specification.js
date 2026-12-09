@@ -1,6 +1,6 @@
 // A review/export projection of the backend mission. It grants no execution authority.
-import {parseScenario} from './room-artifacts.js';
-import {simulationOptions} from './room-simulation.js';
+import {parseScenario} from './room-artifacts.js?v=pilot-5';
+import {simulationOptions} from './room-simulation.js?v=pilot-5';
 const printedObjective='Find printed fire indicator';
 const preferenceFields=['speed','thoroughness','carefulness'];
 const constraintFields=['avoidClosedDoors','skipLockedDoors'];

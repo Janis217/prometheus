@@ -29,7 +29,11 @@ public class MissionReviewService {
     }
     public record Decision(UUID requestId, int revision, int reviewVersion, String safetyReference, String decision) {}
     public record Review(String mission, int reviewVersion, String safetyReference, boolean supervisorCredentialRequired,
-            SavedMissionDetails.Saved savedMission) {}
+            SavedMissionDetails.Saved savedMission, boolean aiSimulation) {
+        public Review withAiSimulation(boolean enabled) {
+            return new Review(mission, reviewVersion, safetyReference, supervisorCredentialRequired, savedMission, enabled);
+        }
+    }
     record Reviewer(UUID id, String name, boolean authenticated) {}
     public record Configuration(int expectedRevision, java.util.Map<String, String> fields,
             java.util.Map<String, String> platformEvidence, String robot, SavedMissionDetails.Input savedMission) {}
@@ -240,7 +244,7 @@ public class MissionReviewService {
     private Review review(JsonObject mission, java.util.Map<String, com.google.gson.JsonElement> values) {
         var result = mission.deepCopy();
         if (roomSimulation(mission, values)) result.addProperty("simulationOnly", true);
-        return new Review(result.toString(), version(values), safetyReference(mission), credentialRequired, SavedMissionDetails.read(values));
+        return new Review(result.toString(), version(values), safetyReference(mission), credentialRequired, SavedMissionDetails.read(values), false);
     }
     private static boolean roomSimulation(JsonObject mission, java.util.Map<String, com.google.gson.JsonElement> values) {
         var revision = values.get(ROOM_SIMULATION_REVISION);

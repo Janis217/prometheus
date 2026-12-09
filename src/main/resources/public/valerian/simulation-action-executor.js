@@ -1,5 +1,5 @@
-import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js';
-import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js';
+import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=pilot-5';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=pilot-5';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);
@@ -169,6 +169,7 @@ const functions={
   stop(run,p){
     const terminal={
       search_exhausted:['SEARCH_EXHAUSTED','Search exhausted reachable observed cells. No fire-indicator evidence found.'],
+      pilot_stopped:['PILOT_STOPPED','AI stopped the search. Coverage is incomplete.'],
       scan_coverage_limited:['SCAN_COVERAGE_LIMITED','Search ended with unchecked smoke scan headings. No evidence found in scanned areas.'],
       locked_doors:['DOOR_LOCKED','Search blocked by locked doors. No target photo or completion claimed.'],
       skip_locked_doors:['DOOR_POLICY','Search blocked after skipping locked doors. No target photo or completion claimed.'],

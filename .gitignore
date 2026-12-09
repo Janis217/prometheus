@@ -48,3 +48,6 @@ eclipse-formatter.xml
 
 # Local Python acceptance-runner bytecode
 tests/gptlive/__pycache__/
+
+# Local API key
+/apikey

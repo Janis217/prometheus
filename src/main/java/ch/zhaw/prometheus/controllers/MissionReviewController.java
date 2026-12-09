@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import ch.zhaw.prometheus.application.MissionReviewService;
 import ch.zhaw.prometheus.application.MissionChatService;
+import ch.zhaw.prometheus.application.SimulationPilotService;
 import ch.zhaw.prometheus.model.disaster.SavedMissionDetails;
 
 @RestController
@@ -15,10 +16,11 @@ public class MissionReviewController {
     public static final String SUPERVISOR_HEADER = "X-Prometheus-Supervisor-Token";
     private final MissionReviewService service;
     private final MissionChatService chat;
+    private final SimulationPilotService pilot;
     private final String adminToken;
-    public MissionReviewController(MissionReviewService service, MissionChatService chat,
+    public MissionReviewController(MissionReviewService service, MissionChatService chat, SimulationPilotService pilot,
             @Value("${prometheus.admin.token:}") String adminToken) {
-        this.service = service; this.chat = chat; this.adminToken = adminToken;
+        this.service = service; this.chat = chat; this.pilot = pilot; this.adminToken = adminToken;
     }
     @PostMapping("/admin/disaster/supervisors") @ResponseStatus(HttpStatus.CREATED)
     public MissionReviewService.Credential provision(
@@ -34,7 +36,13 @@ public class MissionReviewController {
     @GetMapping("/demo/agents/{id}/mission-review")
     public MissionReviewService.Review read(@PathVariable UUID id,
             @RequestHeader(value = ScopedDemoController.ACCESS_CODE_HEADER, required = false) String code) {
-        return service.read(id, code);
+        return service.read(id, code).withAiSimulation(pilot.enabled());
+    }
+    @PostMapping("/demo/agents/{id}/simulation-pilot")
+    public SimulationPilotService.Decision pilot(@PathVariable UUID id,
+            @RequestHeader(value = ScopedDemoController.ACCESS_CODE_HEADER, required = false) String code,
+            @RequestBody SimulationPilotService.Turn turn) {
+        return pilot.choose(id, code, turn);
     }
     @PostMapping("/demo/agents/{id}/mission-chat")
     public MissionChatService.Result chat(@PathVariable UUID id,

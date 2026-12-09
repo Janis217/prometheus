@@ -23,8 +23,17 @@
         <section class="panel"><h2 class="output-title">Step-by-step output</h2><p id="empty-output" class="empty-output">Press Start to begin.</p><ol id="timeline" class="timeline" aria-label="Simulation steps"></ol><button id="export-run" type="button" hidden>Export run report</button></section>
       </div>
     </div>
-    <p id="player-status" class="player-status" role="status" aria-live="polite"></p><button id="reload-mission" type="button" hidden>Reload mission</button>
+    <p id="player-status" class="player-status" role="status" aria-live="polite">Loading simulation player…</p><button id="reload-mission" type="button" hidden>Reload mission</button>
+    <noscript><p>Enable JavaScript for this site to open the simulation.</p></noscript>
   </main>
-  <script type="module" src="simulation-player.js"></script>
+  <script type="module">
+    import('./simulation-player.js?v=pilot-5').catch(() => {
+      document.getElementById('player-status').textContent =
+        'The simulation scripts could not load. Reload this tab to retry.';
+      const reload = document.getElementById('reload-mission');
+      reload.hidden = false;
+      reload.onclick = () => location.reload();
+    });
+  </script>
 </body>
 </html>

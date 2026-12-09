@@ -36,6 +36,12 @@ public class MissionChatService {
             Omit unchanged fields. Use JSON null for a field the operator explicitly retracts or supersedes.
             Use {} when the turn establishes no changes. Never infer an approval or trigger execution.
             The supported objective is "Find printed fire indicator" with target "printed_fire_indicator".
+            In a simulator room containing that target, requests to search for a fire image, picture of fire,
+            or a fire mean the printed indicator unless the operator explicitly asks for real-fire actions.
+            Set both objective and target for that request. Repeating the objective does not reset the draft.
+            All of the room means searchGoal all. A path without locked doors first is a route preference,
+            not a prohibition. Set skipLockedDoors false for that preference unless a hard ban already exists.
+            Set skipLockedDoors true only for an explicit prohibition. Never emit avoid_locked as doors.
             Use those values for requests to locate a printed fire indicator or when the operator asks
             to find the room's indicator and the room summary establishes the target.
             A room alone does not establish the operator's objective. Preserve other requested objectives
@@ -76,6 +82,7 @@ public class MissionChatService {
                     throw new IllegalArgumentException();
                 draft.put(field, value);
             });
+            normalizeDraft(draft);
             context = roomContext(selection.room());
             context.add("previousDraft", JSON.toJsonTree(draft));
             if (!draft.isEmpty()) {
@@ -93,15 +100,33 @@ public class MissionChatService {
                     ? LocalMissionChat.extract(turn.message(), draft)
                     : gateway.extract(List.of(PromptMessage.system(EXTRACTION), PromptMessage.user(context.toString())));
             if (extracted == null || !extracted.isJsonObject()) throw new IllegalArgumentException();
-            for (var entry : extracted.getAsJsonObject().entrySet()) {
+            var patch = extracted.getAsJsonObject();
+            for (var entry : patch.entrySet()) {
                 if (!FIELDS.contains(entry.getKey())) continue;
                 var value = entry.getValue();
                 if (value.isJsonNull()) draft.remove(entry.getKey());
-                else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
+                        && Set.of("avoidClosedDoors", "skipLockedDoors").contains(entry.getKey())) {
+                    draft.put(entry.getKey(), value.getAsString());
+                } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
+                        && "stepLimit".equals(entry.getKey()) && value.getAsString().length() <= 300) {
+                    draft.put(entry.getKey(), value.getAsString());
+                } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                         && !value.getAsString().isBlank() && value.getAsString().length() <= 300) {
                     draft.put(entry.getKey(), value.getAsString().strip());
                 } else throw new IllegalArgumentException();
             }
+            if (!local && patch.has("doors") && !patch.has("avoidClosedDoors")) {
+                switch (draft.getOrDefault("doors", "")) {
+                    case "avoid_closed" -> draft.put("avoidClosedDoors", "true");
+                    case "open_unlocked" -> draft.put("avoidClosedDoors", "false");
+                    default -> { }
+                }
+            } else if (!local && patch.has("avoidClosedDoors") && !patch.has("doors")) {
+                draft.remove("doors");
+            }
+            normalizeDraft(draft);
+            applyExplicitCoverage(draft, turn.draft(), turn.message());
         } catch (RuntimeException failure) {
             ActivityTrace.failed("mission_chat_extraction_unavailable");
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to extract this mission turn.");
@@ -119,6 +144,30 @@ public class MissionChatService {
                     feedback.issues(), null);
         }
         return new Result(Map.copyOf(draft), feedback, current.get("revision").getAsInt());
+    }
+
+    static void normalizeDraft(Map<String, String> draft) {
+        if ("printed_fire_indicator".equals(draft.get("target")))
+            draft.putIfAbsent("objective", "Find printed fire indicator");
+        if ("Find printed fire indicator".equals(draft.get("objective")))
+            draft.putIfAbsent("target", "printed_fire_indicator");
+        if ("avoid_locked".equals(draft.get("doors"))) {
+            draft.remove("doors");
+            draft.putIfAbsent("avoidClosedDoors", "false");
+            draft.putIfAbsent("skipLockedDoors", "false");
+        }
+    }
+
+    static void applyExplicitCoverage(Map<String, String> draft, Map<String, String> previous, String message) {
+        String text = message.toLowerCase(java.util.Locale.ROOT);
+        boolean all = text.matches("(?s).*\\b(all of the room|the (whole|entire) room|all (reachable )?(fire )?(indicators|images|pictures))\\b.*");
+        boolean first = text.matches("(?s).*\\b(stop after the first|first (indicator|finding|fire image|fire picture) only)\\b.*");
+        if (all && first) draft.put("searchGoal", "conflict");
+        else if (all) draft.put("searchGoal", "all");
+        else if (first) draft.put("searchGoal", "first");
+        else if (previous != null && "all".equals(previous.get("searchGoal")) && "first".equals(draft.get("searchGoal"))
+                && text.strip().matches("(?:find|look for|search for) (?:a |the )?(?:printed )?fire(?: (?:image|picture|indicator))?[.!]?"))
+            draft.put("searchGoal", "all");
     }
 
     private static JsonObject roomContext(SavedMissionDetails.Room room) {

@@ -43,7 +43,10 @@ async function ensureMissionReviewUi() {
   if (!missionReviewUi) {
     const { mountMissionReview } = await import("./mission-review.js");
     ({ readableMissionSpeech } = await import("./mission-presentation.js"));
-    missionReviewUi = mountMissionReview(document.getElementById("mission_review_panel"),
+    const missionPanel = document.getElementById("mission_review_panel");
+    const cockpitGrid = missionSetupMode ? document.querySelector("#cockpit_shell > .cockpit-grid") : null;
+    if (cockpitGrid) cockpitGrid.before(missionPanel);
+    missionReviewUi = mountMissionReview(missionPanel,
       () => ({ agentId: state.agentId, accessCode: state.accessCode }), { separateSimulation:missionSetupMode,openSaved:async id=>{
         await loadAgents();await selectAgent(id,{updateInput:true,updateSelect:true});await connectToAgent(id);
       },createNew: async () => {
@@ -54,6 +57,15 @@ async function ensureMissionReviewUi() {
         state.agents = mergeAgents(state.agents, [agent]); renderAgents();
         await connectToAgent(agentIdOf(agent));
       }});
+    if (cockpitGrid) {
+      const developerInfo = missionPanel.querySelector('[data-testid="mission-extra-details"]');
+      const toolbar = document.createElement("div");
+      toolbar.className = "d-flex flex-wrap align-items-center gap-2 my-3";
+      for (const id of ["active_status", "behaviour_status", "transcription_status", "camera_status", "open_diagnostics"]) {
+        toolbar.append(document.getElementById(id));
+      }
+      developerInfo.append(toolbar, cockpitGrid);
+    }
   }
   missionReviewUi.clear();
 }
@@ -5794,7 +5806,8 @@ function setControlsEnabled(enabled) {
     "gptlive_tab",
   ]);
   document.querySelectorAll("button, textarea, select, input").forEach((el) => {
-    if (el.closest("#mission_review_panel")) return; // Mission controls follow their own phase and request state.
+    // Mission controls manage their own state. The cockpit tools inside Developer info still follow the connection.
+    if (el.closest("#mission_review_panel, .cockpit-grid")?.id === "mission_review_panel") return;
     if (alwaysEnabled.has(el.id) || el.hasAttribute("data-theme-toggle") || el.hasAttribute("data-state-action") || el.classList.contains("btn-close") ||
       el.hasAttribute("data-column-maximize") || el.dataset.bsDismiss === "offcanvas" ||
       el.dataset.bsToggle === "collapse") {

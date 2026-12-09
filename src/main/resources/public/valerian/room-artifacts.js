@@ -1,6 +1,6 @@
-import {createRoom,inside,wallSlot} from './room-simulation.js';
-import {actionProtocolVersion} from './simulation-actions.js';
-import {directionNames,isRoomObjectType,obstacleMoves,requiresWallSlot,validateObstacleOutcomes} from './room-world.js';
+import {createRoom,inside,wallSlot} from './room-simulation.js?v=pilot-5';
+import {actionProtocolVersion} from './simulation-actions.js?v=pilot-5';
+import {directionNames,isRoomObjectType,obstacleMoves,requiresWallSlot,validateObstacleOutcomes} from './room-world.js?v=pilot-5';
 
 export const scenarioLimit=65536;
 

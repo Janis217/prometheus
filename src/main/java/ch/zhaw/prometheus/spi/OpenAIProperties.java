@@ -15,6 +15,18 @@ import com.google.gson.JsonObject;
 @ConfigurationProperties(prefix = "openai")
 public class OpenAIProperties {
 
+    @jakarta.annotation.PostConstruct
+    void loadLocalKey() throws java.io.IOException {
+        var file = java.nio.file.Path.of("apikey");
+        if ((key != null && !key.isBlank()) || !java.nio.file.Files.isRegularFile(file)) return;
+        String localKey = java.nio.file.Files.readString(file).strip();
+        if (localKey.isEmpty()) return;
+        key = localKey;
+        openaivsazureopenai = OPENAI;
+        url = "https://api.openai.com/v1/chat/completions";
+        if (model == null || model.isBlank()) model = "gpt-4.1-mini";
+    }
+
     private static final String OPENAI = "openai";
     private static final String AZUREOPENAI = "azureopenai";
 

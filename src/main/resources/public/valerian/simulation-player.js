@@ -1,20 +1,23 @@
-import {inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations} from './room-simulation.js';
-import {fireCandidateAt,isRelocatableObstacle} from './room-world.js';
-import {parseScenario,runDocument} from './room-artifacts.js';
-import {taskSpecification} from './task-specification.js';
-import {directionNames,doorToolKitId,formatActionCall} from './simulation-actions.js';
+import {inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from './room-simulation.js?v=pilot-5';
+import {fireCandidateAt,isRelocatableObstacle} from './room-world.js?v=pilot-5';
+import {parseScenario,runDocument} from './room-artifacts.js?v=pilot-5';
+import {taskSpecification} from './task-specification.js?v=pilot-5';
+import {directionNames,doorToolKitId,formatActionCall} from './simulation-actions.js?v=pilot-5';
 
 const el=id=>document.getElementById(id),accessKey='prometheus.valerian.accessCode';
 const agentId=new URL(location.href).searchParams.get('mission');
-let accessCode=sessionStorage.getItem(accessKey)||'',snapshot=null,initialRoom=null,specification=null,run=null,timer=null,checking=false,valid=false,version=0;
+let accessCode='',snapshot=null,initialRoom=null,specification=null,run=null,timer=null,checking=false,valid=false,version=0;
+try{accessCode=sessionStorage.getItem(accessKey)||'';}catch{/* The player can ask for the code when browser storage is unavailable. */}
 let starting=false;
+let pilotRequest=null;
 let renderedRun=null;
 const symbols={door:'D',window:'W',fire_picture:'F',picture:'P',chair:'C',table:'T',bin:'B',cabinet:'▣',wall:'■',random_obstacle:'?'},directions=['↑','→','↓','←'];
 window.opener=null;
-function stopTimer(){if(timer!==null){clearInterval(timer);timer=null;}}
+function stopTimer(){if(timer!==null){clearInterval(timer);timer=null;}pilotRequest?.abort();pilotRequest=null;}
 function fail(text){stopTimer();valid=false;if(run?.phase==='running')run.phase='invalidated';el('player-status').textContent=text;el('reload-mission').hidden=false;render();}
 async function fetchReview(){
-  const response=await fetch(`/demo/agents/${encodeURIComponent(agentId)}/mission-review`,{cache:'no-store',headers:{'X-Prometheus-Access-Code':accessCode}});
+  const response=await fetch(`/demo/agents/${encodeURIComponent(agentId)}/mission-review`,{cache:'no-store',
+    signal:AbortSignal.timeout(12000),headers:{'X-Prometheus-Access-Code':accessCode}});
   if(response.status===401){el('player-access').hidden=false;throw new Error('Enter a valid access code to open this mission.');}
   if(!response.ok)throw new Error('Unable to load this mission. Check the connection and reload.');
   return response.json();
@@ -28,18 +31,20 @@ function validate(review){
   spec.savedMission={id:agentId,name:saved.name,configuredRevision:saved.configuredRevision};
   return {room,spec};
 }
-function signature(review){const mission=JSON.parse(review.mission);return JSON.stringify([mission.revision,mission.simulationOnly===true,mission.approvalState==='blocked',mission.missingInformation,review.savedMission]);}
+function signature(review){const mission=JSON.parse(review.mission);return JSON.stringify([mission.revision,review.aiSimulation===true,mission.simulationOnly===true,mission.approvalState==='blocked',mission.missingInformation,review.savedMission]);}
 async function load(){
-  const generation=++version;stopTimer();valid=false;run=null;el('player').hidden=true;el('reload-mission').hidden=true;el('player-status').textContent='';
+  const generation=++version;stopTimer();valid=false;run=null;el('player').hidden=true;el('reload-mission').hidden=true;
+  el('player-status').textContent='Loading saved mission…';
   if(!agentId){fail('Open a saved mission and click Run simulation first.');return;}
-  if(!accessCode){el('player-access').hidden=false;return;}
+  if(!accessCode){el('player-access').hidden=false;el('player-status').textContent='Enter your access code to load this mission.';return;}
   try{
     const review=await fetchReview();if(generation!==version)return;
     const {room,spec}=validate(review);snapshot=review;initialRoom=room;specification=spec;valid=true;
     el('player-access').hidden=true;el('player').hidden=false;el('player-title').textContent=review.savedMission.name;
-    el('player-room').textContent=`${review.savedMission.room.name} · revision ${review.savedMission.room.revision}`;
+    el('player-room').textContent=`${review.savedMission.room.name} · revision ${review.savedMission.room.revision}${review.aiSimulation?' · AI pilot':''}`;
+    el('player-status').textContent='';
     document.title=`${review.savedMission.name} · Simulation`;render();
-  }catch(error){if(generation===version)fail(error.message);}
+  }catch(error){if(generation===version)fail(error.name==='TimeoutError'?'Loading the saved mission timed out. Reload to retry.':error.message);}
 }
 function routeTiming(route){
   const uncertainty=route.uncertainty?` (${route.uncertainty} for uncertainty)`:'';
@@ -161,7 +166,35 @@ function tick(){
   try{stepSimulation(run);if(run.phase!=='running'){stopTimer();el('player-status').textContent=run.events.at(-1).reason;}render();}
   catch(error){fail(error.message);}
 }
-function startTimer(){stopTimer();timer=setInterval(tick,450);}
+async function pilotTick(){
+  if(pilotRequest||!run||run.phase!=='running')return;
+  const activeRun=run,sequence=run.sequence;
+  if(run.autonomousSteps>=run.specification.simulationOptions.stepLimit){tick();return;}
+  const request=new AbortController();pilotRequest=request;
+  el('player-status').textContent='AI pilot is choosing the next action…';
+  try{
+    const input=simulationPilotTurn(run);
+    const consultModel=input.candidates.length>1||run.autonomousSteps%8===0;
+    let choice=0;
+    if(consultModel){
+      const response=await fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{
+        method:'POST',signal:request.signal,headers:{'Content-Type':'application/json','X-Prometheus-Access-Code':accessCode},
+        body:JSON.stringify(input),
+      });
+      if(!response.ok)throw new Error(`AI pilot paused (${response.status}). Resume to retry.`);
+      ({choice}=await response.json());
+    }
+    if(request.signal.aborted||run!==activeRun||run.phase!=='running'||run.sequence!==sequence)return;
+    if(!Number.isSafeInteger(choice)||!input.candidates[choice])throw new Error('AI pilot returned an invalid action. Resume to retry.');
+    const event=applyPilotChoice(run,input.candidates[choice],consultModel?'ai_simulation':'simulation_guidance');
+    if(run.phase!=='running'){stopTimer();el('player-status').textContent=event.reason;}
+    else el('player-status').textContent='';
+    render();
+  }catch(error){
+    if(!request.signal.aborted){stopTimer();el('player-status').textContent=error.message;render();}
+  }finally{if(pilotRequest===request)pilotRequest=null;}
+}
+function startTimer(){stopTimer();timer=setInterval(snapshot?.aiSimulation?pilotTick:tick,450);}
 const changedMission='Mission changed in the setup tab. Reload the mission before starting again.';
 el('start').onclick=async()=>{
   if(!valid||starting||run?.phase==='running')return;
@@ -173,11 +206,15 @@ el('start').onclick=async()=>{
       if(!valid||generation!==version)return;
       if(signature(latest)!==signature(snapshot)){fail(changedMission);return;}
     }
-    run=startSimulation(initialRoom,specification);act(run,'observe',null,'simulation_start');el('player-status').textContent='';startTimer();
+    run=startSimulation(initialRoom,specification);
+    if(snapshot.aiSimulation)run.specification.controller='ai';
+    act(run,'observe',null,'simulation_start');
+    el('player-status').textContent=snapshot.aiSimulation?'AI pilot is preparing the first action…':'';
+    startTimer();
   }catch(error){if(generation===version)fail(error.message);}
   finally{starting=false;render();}
 };
-el('pause').onclick=()=>{if(run?.phase!=='running')return;if(timer===null)startTimer();else stopTimer();render();};
+el('pause').onclick=()=>{if(run?.phase!=='running')return;if(timer===null)startTimer();else {stopTimer();el('player-status').textContent='Simulation paused.';}render();};
 el('stop').onclick=()=>{if(run?.phase!=='running')return;stopTimer();act(run,'stop',null,'operator_event');render();};
 el('pick-up-tools').onclick=()=>{
   if(run?.phase!=='running'||run.inventory.doorTools)return;
@@ -200,7 +237,11 @@ el('relocate-obstacle').onclick=()=>{
   }catch(error){fail(error.message);}
 };
 el('reload-mission').onclick=()=>void load();
-el('player-access-form').onsubmit=event=>{event.preventDefault();accessCode=el('player-code').value.trim();sessionStorage.setItem(accessKey,accessCode);void load();};
+el('player-access-form').onsubmit=event=>{
+  event.preventDefault();accessCode=el('player-code').value.trim();
+  try{sessionStorage.setItem(accessKey,accessCode);}catch{/* Keep the code in memory for this tab. */}
+  void load();
+};
 el('export-run').onclick=()=>{
   const payload=runDocument(run,{paused:timer===null}),url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+'\n'],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;link.download='prometheus-room-run.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

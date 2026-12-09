@@ -1,7 +1,7 @@
-import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js';
-export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js';
-import {createActionRequest,doorToolKitId} from './simulation-actions.js';
-import {executeSimulationAction} from './simulation-action-executor.js';
+import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=pilot-5';
+export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=pilot-5';
+import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=pilot-5';
+import {executeSimulationAction} from './simulation-action-executor.js?v=pilot-5';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -74,7 +74,7 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
     movementTime:movementSeconds[preferences?.speed]??movementSeconds.balanced,
     thoroughness:preferences?.thoroughness??'balanced',carefulness:preferences?.carefulness??'balanced',
-    scanCoverageLimited:false,elapsedSeconds:0};
+    scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0}};
 }
 function observe(run) {
   const visible = visibleCells(run.room);
@@ -185,7 +185,7 @@ function routeOptions(run,photo,relocation){
     objects.set(key(relocation.destination.x,relocation.destination.y),relocation.object);
   }
   const skipLocked=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
-  const toolDoors=new Set(!relocation&&!skipLocked&&options.doors==='open_unlocked'?run.observedObjects
+  const toolDoors=new Set((!relocation||run.pilotPlanning)&&!skipLocked&&options.doors==='open_unlocked'?run.observedObjects
     .filter(door=>door.type==='door'&&door.locked&&!door.open&&run.failedDoors.includes(door.id)&&!run.resistantDoors.includes(door.id))
     .map(door=>door.id):[]);
   const stateKey=({x,y,heading,carrying,firstStep,cleared})=>`${key(x,y)},${heading},${carrying},${stepKey(firstStep)},${cleared}`;
@@ -243,7 +243,7 @@ function routeOptions(run,photo,relocation){
         }
         if(doorOpeningMethod(obstacle,cell)===null)continue;
         if(run.failedDoors.includes(obstacle.id)){
-          if(cell.carrying&&toolDoors.has(obstacle.id)){
+          if(cell.cleared&&cell.carrying&&toolDoors.has(obstacle.id)){
             const time=cell.time+turns*movementTime+doorAttemptTime+uncertainLockTime;
             remember(tools,{strategy:'tools',goal:{id:obstacle.id,x,y},time,uncertainty:uncertainLockTime,
               step:cell.firstStep??{heading,action:'use_door_tools',targetId:obstacle.id}});
@@ -277,6 +277,110 @@ function planRoute(run,photo){
     }
   }
   return chooseRoute(run,[...baseline.routes,...relocations],[...(baseline.alternatives??baseline.routes),...relocations]);
+}
+
+function pilotRouteHint(run,pending,perception){
+  const planning={...run,pilotPlanning:true,random:()=>0,avoidedDoors:[...run.avoidedDoors],skippedLockedDoors:[...run.skippedLockedDoors],
+    failedDoors:[...new Set([...run.failedDoors,...run.observedObjects.filter(object=>object.locked&&!object.open).map(object=>object.id)])]};
+  const {step,decision}=planRoute(planning,pending[0]);
+  if(!step)return {stopReason:planning.skippedLockedDoors.length?'skip_locked_doors':planning.avoidedDoors.length?'door_policy'
+    :planning.failedDoors.length?'locked_doors':relocationBlocked(run,pending)?'relocation_blocked':'search_exhausted'};
+  const {goal,strategy}=decision.selected;
+  const {robot}=run.room;
+  if(step.heading!==undefined&&robot.heading!==step.heading)return {action:'turn',goal,strategy};
+  if(step.action)return {...step,goal,strategy};
+  const [dx,dy]=headings[robot.heading];
+  const door=perception.objects.find(object=>object.type==='door'&&!object.open&&object.x===robot.x+dx&&object.y===robot.y+dy);
+  return {action:door?'open_door':'move',targetId:door?.id,goal,strategy};
+}
+
+function pilotChoiceKey(pose,choice){
+  return [pose.x,pose.y,pose.heading,choice.action,choice.targetId??'',choice.destination?key(choice.destination.x,choice.destination.y):''].join(':');
+}
+
+export function simulationPilotTurn(run){
+  const perception=observe(run),pose={...run.room.robot},options=run.specification.simulationOptions;
+  const adjacent=object=>Math.abs(object.x-pose.x)+Math.abs(object.y-pose.y)===1;
+  const pending=run.observedObjects.filter(object=>object.type==='fire_picture'&&!run.confirmed.includes(object.id));
+  const memory=run.pilotMemory;
+  const hint=pilotRouteHint(run,pending,perception);
+  let candidates=[{action:'turn'}];
+  const [dx,dy]=headings[pose.heading],front={x:pose.x+dx,y:pose.y+dy};
+  const reversing=sameTile(front,memory.previousTile);
+  if((!reversing||hint?.action==='move')&&perception.visible.includes(key(front.x,front.y))
+    &&!perception.objects.some(object=>sameTile(object,front)&&blocksMovement(object)))
+    candidates.push({action:'move',...(reversing?{backtrack:{strategy:hint.strategy,goal:hint.goal}}:{})});
+  const skipLocks=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
+  for(const object of perception.objects.filter(adjacent)){
+    if(object.type==='fire_picture'&&!run.confirmed.includes(object.id))
+      candidates.push({action:options.evidence==='photo'?'take_photo':'record_observation',targetId:object.id});
+    if(object.type==='door'&&!object.open&&options.doors==='open_unlocked'&&doorOpeningMethod(object,pose)!==null){
+      if(!object.locked)candidates.push({action:'open_door',targetId:object.id});
+      else if(!skipLocks&&run.inventory.doorTools&&!run.resistantDoors.includes(object.id))
+        candidates.push({action:'use_door_tools',targetId:object.id});
+    }
+    for(const destination of relocationDestinations(run,object.id))
+      candidates.push({action:'relocate_obstacle',targetId:object.id,destination});
+  }
+  const start=run.specification.room.configuration.robot;
+  if(!skipLocks&&options.doors==='open_unlocked'&&!run.inventory.doorTools&&sameTile(pose,start))
+    candidates.push({action:'pick_up',targetId:doorToolKitId});
+  const hintedAction=candidates.find(choice=>pilotChoiceKey(pose,choice)===pilotChoiceKey(pose,hint));
+  const captures=candidates.filter(choice=>choice.action==='take_photo'||choice.action==='record_observation');
+  const localScan=run.room.smoke&&run.scanned[key(pose.x,pose.y)].length<4;
+  if(run.confirmed.length&&options.searchGoal==='first'){
+    candidates=[{action:'report_findings'}];
+  }else if(captures.length){
+    candidates=captures;
+  }else{
+    const forwardIsNew=!run.visited.includes(key(front.x,front.y));
+    candidates=candidates.filter(choice=>choice===hintedAction
+      || (choice.action==='turn'&&localScan)
+      || (choice.action==='move'&&forwardIsNew&&memory.stepsWithoutProgress<8));
+    if(!candidates.length)candidates=run.confirmed.length?[{action:'report_findings'}]
+      :[{action:'stop',reason:hint.stopReason??'pilot_stopped'}];
+  }
+  const map={observedCells:run.known,visitedCells:run.visited,scannedHeadings:run.scanned,
+    objectsByCell:Object.fromEntries(run.observedObjects.map(object=>[key(object.x,object.y),object])),
+    previousTile:memory.previousTile,traversals:memory.traversals,stepsWithoutProgress:memory.stepsWithoutProgress};
+  const hintIndex=candidates.indexOf(hintedAction);
+  const guidance=hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
+  return {revision:run.missionRevision,candidates,observation:{pose,start,smoke:run.room.smoke,
+    visible:perception.visible,map,guidance,
+    actionAttempts:candidates.map(choice=>memory.choices[pilotChoiceKey(pose,choice)]??0),
+    unrecordedIndicators:pending.map(object=>object.id),
+    inventory:run.inventory,findings:run.findings,options,preferences:run.specification.intent?.preferences,
+    constraints:run.specification.intent?.hardConstraints,stepsRemaining:options.stepLimit-run.autonomousSteps,
+    recent:run.events.slice(-12).map(event=>({action:event.action,targetId:event.targetId,pose:event.pose,code:event.response.code}))}};
+}
+
+export function applyPilotChoice(run,choice,trigger='ai_simulation'){
+  run.autonomousSteps++;
+  if(choice.action==='report_findings'&&run.specification.simulationOptions.searchGoal==='all'){
+    const pending=run.observedObjects.filter(object=>object.type==='fire_picture'&&!run.confirmed.includes(object.id));
+    const hint=pilotRouteHint(run,pending,observe(run));
+    run.searchExhausted=!hint.action;
+    if(hint.stopReason==='locked_doors'){
+      for(const door of run.observedObjects.filter(object=>object.locked&&!object.open))
+        if(!run.failedDoors.includes(door.id))run.failedDoors.push(door.id);
+    }
+    run.scanCoverageLimited=run.room.smoke&&Object.values(run.scanned).some(scanned=>scanned.length<4);
+    run.relocationBlocked=relocationBlocked(run,pending);
+  }
+  const memory=run.pilotMemory,from={...run.room.robot};
+  const priorCoverage=run.known.length+run.visited.length;
+  const attempt=pilotChoiceKey(from,choice);
+  memory.choices[attempt]=(memory.choices[attempt]??0)+1;
+  const event=act(run,choice.action,choice.targetId,trigger,choice);
+  if(event.action==='move'&&event.success){
+    memory.previousTile={x:from.x,y:from.y};
+    const edge=`${key(from.x,from.y)}>${key(event.pose.x,event.pose.y)}`;
+    memory.traversals[edge]=(memory.traversals[edge]??0)+1;
+  }
+  const changedWorld=event.success&&['open_door','use_door_tools','relocate_obstacle','take_photo','record_observation','pick_up'].includes(event.action);
+  if(changedWorld||run.known.length+run.visited.length>priorCoverage)memory.stepsWithoutProgress=0;
+  else memory.stepsWithoutProgress++;
+  return event;
 }
 // Search uses observed targets and known traversable cells, never a hidden target's coordinates.
 export function stepSimulation(run) {

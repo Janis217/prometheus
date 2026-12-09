@@ -1,6 +1,6 @@
 // Data contracts for simulated function calls. These strings are never evaluated as code.
-import {directionNames,doorOpeningMethod} from './room-world.js';
-export {directionNames} from './room-world.js';
+import {directionNames,doorOpeningMethod} from './room-world.js?v=pilot-5';
+export {directionNames} from './room-world.js?v=pilot-5';
 export const actionProtocolVersion=1;
 export const doorToolKitId='door-tools';
 export const actionFunctions=Object.freeze(['observe','move','turn','open_door','use_door_tools','take_photo','record_observation','fetch','pick_up','relocate_obstacle','report_findings','stop']);

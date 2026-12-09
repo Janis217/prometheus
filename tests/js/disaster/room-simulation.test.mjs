@@ -1,8 +1,68 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRoom,place,inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations} from '../../../src/main/resources/public/valerian/room-simulation.js';
+import {createRoom,place,inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from '../../../src/main/resources/public/valerian/room-simulation.js';
 import {doorToolKitId} from '../../../src/main/resources/public/valerian/simulation-actions.js';
 const specification={task:'inspect_room_for_printed_fire_indicator',specificationStatus:'reviewable',missionRevision:2};
+
+test('AI pilot views are identical for different hidden layouts and exclude hidden lock mechanics',()=>{
+  const room=createRoom();room.smoke=true;
+  place(room,'door',1,0,{locked:true,toolsCanOpen:true});
+  const other=structuredClone(room);
+  other.objects[0].toolsCanOpen=false;
+  place(other,'fire_picture',5,5);
+  const spec={...specification,intent:{hardConstraints:{skipLockedDoors:true}}};
+  const run=startSimulation(room,spec),second=startSimulation(other,spec);
+  const input=simulationPilotTurn(run);
+  assert.deepEqual(input,simulationPilotTurn(second));
+  assert.deepEqual(input.candidates.map(choice=>choice.action),['turn']);
+  assert.equal(applyPilotChoice(run,input.candidates[0]).trigger,'ai_simulation');
+});
+
+test('AI pilot remembers both directions of a loop and offers a route to unexplored space',()=>{
+  const run=startSimulation(createRoom(),specification);
+  simulationPilotTurn(run);
+  for(const action of ['move','turn','turn','move','turn','turn','move','turn','turn','move','turn','turn'])
+    applyPilotChoice(run,{action});
+  const {observation,candidates}=simulationPilotTurn(run);
+  assert.deepEqual(observation.map.visitedCells,['0,0','1,0']);
+  assert.deepEqual(observation.map.traversals,{'0,0>1,0':2,'1,0>0,0':2});
+  assert.ok(observation.map.stepsWithoutProgress>=8);
+  assert.equal(candidates.length,1);
+  assert.equal(observation.guidance.choice,0);
+  assert.ok(!observation.map.visitedCells.includes(`${observation.guidance.goal.x},${observation.guidance.goal.y}`));
+});
+
+test('AI pilot keeps objects beyond its current view and backtracks only toward a route goal',()=>{
+  const smoky=createRoom();smoky.smoke=true;
+  place(smoky,'door',1,0,{locked:true,toolsCanOpen:true});
+  const scout=startSimulation(smoky,specification);
+  simulationPilotTurn(scout);
+  applyPilotChoice(scout,{action:'turn'});
+  const view=simulationPilotTurn(scout).observation;
+  assert.ok(!view.visible.includes('1,0'));
+  assert.equal(view.map.objectsByCell['1,0'].locked,true);
+  assert.equal(Object.hasOwn(view.map.objectsByCell['1,0'],'toolsCanOpen'),false);
+
+  for(const deadEnd of [false,true]){
+    const room=createRoom();
+    if(deadEnd){place(room,'wall',2,0);place(room,'wall',1,1);}
+    const run=startSimulation(room,specification);
+    simulationPilotTurn(run);
+    for(const action of ['move','turn','turn'])applyPilotChoice(run,{action});
+    const move=simulationPilotTurn(run).candidates.find(choice=>choice.action==='move');
+    if(deadEnd)assert.deepEqual(move.backtrack,{strategy:'explore',goal:{x:0,y:1}});
+    else assert.equal(move,undefined);
+  }
+});
+
+test('AI pilot continues into a clear frontier and captures evidence before exploring further',()=>{
+  const room=createRoom();place(room,'wall',0,1);place(room,'fire_picture',2,0);
+  const run=startSimulation(room,specification);
+  const approach=simulationPilotTurn(run).candidates;
+  assert.deepEqual(approach,[{action:'move'}]);
+  applyPilotChoice(run,approach[0]);
+  assert.deepEqual(simulationPilotTurn(run).candidates,[{action:'take_photo',targetId:room.objects[1].id}]);
+});
 
 test('relocation candidates keep the intended route free and exclude unavailable tiles',()=>{
   const room=createRoom();place(room,'robot',0,1);place(room,'bin',1,1);place(room,'door',2,1,{open:true});

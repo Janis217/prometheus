@@ -1,5 +1,33 @@
 # Task specification and room simulation
 
+## Local AI control
+
+Put the OpenAI key in the ignored `apikey` file in the project root and restart
+the server from that directory. The file supplies credentials when the server
+has no configured key. Its default model is `gpt-4.1-mini`. The key is used on
+the server for mission chat and for the simulator's AI pilot.
+
+An AI pilot starts only after you press **Start**. Each turn receives the
+robot's current observations, memory of observed and visited cells, recent
+action results, and the allowed actions. The saved layout, hidden targets,
+and hidden lock mechanics stay in the simulator. The existing action executor
+enforces door constraints and evidence requirements. If inference fails, the
+player pauses. **Resume** retries the turn.
+
+The pilot's in-run map includes the last observed location of each object,
+observed door states, scanned headings and a count of directed crossings
+between tiles. An immediate reversal is available when the observed map gives
+the robot a reason to go back, such as reaching another unexplored path.
+If eight actions pass without new observations,
+newly visited cells, or a successful task action, it narrows its choices to a
+route toward an observed target or unexplored tile, a useful local scan, or a
+terminal action when no route remains. The map resets with each new run.
+The pilot can move furniture when the route calculation finds a useful path
+through the cleared tile, including a route back to the tool kit. When the
+observed map leaves only one useful action, the simulator can continue that
+route locally between model calls. The run log records which actions came
+from the model and which were local continuations.
+
 ## Main workflow
 
 Open `/` or `/valerian/`. The home screen has two choices:

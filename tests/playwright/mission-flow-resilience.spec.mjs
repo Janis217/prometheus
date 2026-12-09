@@ -39,6 +39,18 @@ test('blocked safety update at the same revision invalidates a paused run',async
   await expect(page.locator('#start')).toBeDisabled();await page.locator('#reload-mission').click();
   await expect(page.locator('#player-status')).toContainText('safety checks');await expect(page.locator('#player')).toBeHidden();
 });
+test('a missing player module shows a retry instead of a blank shell',async({page})=>{
+  await page.route('**/simulation-player.js*',route=>route.abort());
+  await page.goto('/valerian/simulation.html');
+  await expect(page.getByRole('status')).toContainText('The simulation scripts could not load');
+  await expect(page.getByRole('button',{name:'Reload mission'})).toBeVisible();
+  await page.unroute('**/simulation-player.js*');
+  await page.route(url=>url.pathname.startsWith('/valerian/')&&url.pathname.endsWith('.js')&&!url.search,
+    route=>route.fulfill({contentType:'text/javascript',body:'export {};'}));
+  await page.getByRole('button',{name:'Reload mission'}).click();
+  await expect(page.getByRole('status')).toContainText('Open a saved mission');
+});
+
 test('invalid access during mission creation keeps a usable login screen and does not navigate to a cockpit',async({page})=>{
   await page.route('**/demo/agents',route=>route.fulfill({status:401,json:{}}));
   await page.goto('/');await page.locator('#start-mission').click();await page.locator('#access-code').fill('BAD01');await page.getByRole('button',{name:'Continue',exact:true}).click();

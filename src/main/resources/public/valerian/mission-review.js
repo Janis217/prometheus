@@ -19,6 +19,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     <div data-testid="mission-guided-input"></div>
     <div class="d-flex gap-2 my-2"><button type="button" class="btn btn-primary" data-testid="mission-run-external" hidden>Run simulation</button><button type="button" class="btn btn-outline-ink" data-testid="mission-edit" hidden>Edit mission</button></div>
     <p role="status" data-testid="mission-run-status"></p>
+    <a class="small" data-testid="mission-run-same-tab" hidden>Open simulation in this tab</a>
     <details data-testid="mission-extra-details" open><summary>Mission details and review</summary>
     <p class="fw-semibold mt-3">Current mission</p>
     <div data-testid="mission-readable-summary" style="white-space:pre-wrap" aria-live="polite">Connect to a mission agent to begin.</div>
@@ -57,14 +58,26 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     </div>
     <button type="button" class="btn btn-outline-ink btn-sm mt-2" data-testid="mission-new">Start a new mission</button>
     <p class="small">A new mission creates a separate instance and keeps this run's history. Other windows must connect to that new instance.</p>
-    <details class="mt-3"><summary>Technical details</summary>
+    <details class="mt-3" data-testid="mission-technical-details"><summary>Technical details</summary>
       <p>Current mission JSON</p><pre data-testid="mission-review-summary" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre>
       <p>Simulation JSON</p><pre data-testid="mission-execution-summary" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre>
     </details>`;
   const find = name => root.querySelector(`[data-testid="${name}"]`);
   const token = find('mission-review-token'), status = find('mission-review-status'), executionStatus = find('mission-execution-status');
   let snapshot = null, execution = null, version = 0, busy = false, refreshing = false, events = [],listedScope=null,autoOpened=false;
-  if(separateSimulation){find('mission-inline-simulation').hidden=true;find('mission-extra-details').open=false;find('mission-agent-identity').hidden=true;find('saved-mission-room-preview').hidden=true;}
+  if(separateSimulation){
+    const developerInfo=find('mission-extra-details');
+    developerInfo.open=false;
+    developerInfo.className='mt-3';
+    const toggle=developerInfo.querySelector('summary');
+    toggle.className='btn btn-outline-ink btn-sm';
+    toggle.textContent='Developer info';
+    developerInfo.append(find('mission-agent-identity'),find('mission-technical-details'));
+    find('mission-inline-simulation').hidden=true;
+    find('mission-build-room').hidden=true;
+    find('saved-mission-room-preview').hidden=true;
+    root.querySelector('h2').after(find('mission-guided-input'));
+  }
   const current = () => {
     const scope = getScope();
     if (!scope.agentId || !scope.accessCode) throw new Error('Connect to a mission agent first.');
@@ -98,6 +111,9 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     let canRun=false;
     try{canRun=!!saved&&saved.configuredRevision===m?.revision&&taskSpecification(m,{savedRoom:saved.room,options:saved.simulationOptions,intent:saved.intent})?.specificationStatus==='reviewable';}catch{}
     find('mission-run-external').disabled=busy||!canRun;
+    const sameTab=find('mission-run-same-tab');
+    sameTab.hidden=!canRun||busy||!separateSimulation;
+    if(canRun) sameTab.href=`simulation.html?mission=${encodeURIComponent(getScope().agentId)}`;
   }
   function render() {
     const m = mission();

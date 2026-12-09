@@ -17,10 +17,11 @@ record MissionChatFeedback(String status, String message, List<IntentIssue> issu
     static MissionChatFeedback evaluate(Map<String, String> draft, SavedMissionDetails.Input selection) {
         var room = selection.room();
         var defaults = selection.simulationOptions();
-        var avoid = bool(draft.get("avoidClosedDoors"));
+        var avoid = bool(draft.getOrDefault("avoidClosedDoors", Boolean.toString("avoid_closed".equals(defaults.doors()))));
         var intent = new MissionIntent(1d, room.id(), (double) room.revision(), value(draft, "objective"),
-                value(draft, "target"), new Preferences(value(draft, "speed"), value(draft, "thoroughness"),
-                        value(draft, "carefulness")), new HardConstraints(avoid, bool(draft.get("skipLockedDoors"))));
+                value(draft, "target"), new Preferences(draft.getOrDefault("speed", "balanced"),
+                        draft.getOrDefault("thoroughness", "balanced"), draft.getOrDefault("carefulness", "balanced")),
+                new HardConstraints(avoid, bool(draft.getOrDefault("skipLockedDoors", "true"))));
         String doorDefault = avoid == null ? defaults.doors() : avoid ? "avoid_closed" : "open_unlocked";
         var options = new SimulationOptions(1, draft.getOrDefault("searchGoal", defaults.searchGoal()),
                 draft.getOrDefault("evidence", defaults.evidence()), draft.getOrDefault("doors", doorDefault),
