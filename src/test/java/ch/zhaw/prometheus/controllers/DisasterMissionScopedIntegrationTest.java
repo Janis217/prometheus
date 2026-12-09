@@ -57,6 +57,43 @@ class DisasterMissionScopedIntegrationTest {
         for (var entry : entries) if (entry.get("key").asText().equals(DisasterMission.KEY)) return json.readTree(entry.get("value").asText());
         throw new AssertionError("Missing persisted mission");
     }
+    @Test void structuredIntentRoundTripsAndReportsConflictsWithoutChangingTheSavedRevision() throws Exception {
+        String code=code(); UUID id=create(code);
+        var layout="""
+            {"format":"prometheus.room-scenario","version":1,"room":{
+            "schemaVersion":1,"shape":"square","width":6,"height":6,"revision":0,
+            "smoke":false,"robot":{"x":0,"y":0,"heading":1},"objects":[]}}
+            """;
+        String roomId=UUID.randomUUID().toString();
+        var intent=json.createObjectNode()
+                .put("version",1).put("roomId",roomId).put("roomRevision",2)
+                .put("objective","Find printed fire indicator").put("target","printed_fire_indicator");
+        intent.putObject("preferences").put("speed","high").put("thoroughness","balanced").put("carefulness","low");
+        intent.putObject("hardConstraints").put("avoidClosedDoors",true).put("skipLockedDoors",true);
+        var body=json.valueToTree(Map.of("expectedRevision",0,"robot","ground robot","platformEvidence",Map.of(),
+                "fields",Map.of("missionType","fire_hotspot_inspection","environment","indoor_flat","objective","Find printed fire indicator"),
+                "savedMission",Map.of("name","Structured inspection","room",Map.of(
+                        "id",roomId,"revision",2,"name","Room A","configuration",layout),"intent",intent)));
+        String base="/demo/agents/"+id;
+        mvc.perform(put(base+"/mission-configuration").header(HEADER,code).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(body))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.savedMission.simulationOptions.doors").value("avoid_closed"))
+                .andExpect(jsonPath("$.savedMission.intent.preferences.speed").value("high"));
+        var invalid=body.deepCopy();
+        var invalidBody=(com.fasterxml.jackson.databind.node.ObjectNode)invalid;
+        invalidBody.put("expectedRevision",1);
+        var invalidIntent=(com.fasterxml.jackson.databind.node.ObjectNode)invalidBody.at("/savedMission/intent");
+        invalidIntent.put("roomRevision",2.5).remove("target");
+        mvc.perform(put(base+"/mission-configuration").header(HEADER,code).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(invalidBody))).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.issues[0].field").value("roomRevision"))
+                .andExpect(jsonPath("$.issues[0].code").value("room_mismatch"))
+                .andExpect(jsonPath("$.issues[1].field").value("target"))
+                .andExpect(jsonPath("$.issues[1].code").value("missing"));
+        mvc.perform(get(base+"/mission-review").header(HEADER,code)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.savedMission.configuredRevision").value(1))
+                .andExpect(jsonPath("$.savedMission.intent.hardConstraints.skipLockedDoors").value(true));
+    }
     @Test void successCommitsReloadsAndEmitsTheSameMissionWithoutLeakingAccess() throws Exception {
         String code = code(); UUID id = create(code);
         var draft = say(id, code, "Inspect hotspots at North Warehouse; hazards mitigated, drone suitability and flight clearance confirmed.");

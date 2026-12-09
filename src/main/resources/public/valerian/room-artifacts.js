@@ -1,10 +1,8 @@
 import {createRoom,inside,wallSlot} from './room-simulation.js';
 import {actionProtocolVersion} from './simulation-actions.js';
-import {obstacleMoves} from './room-world.js';
+import {directionNames,isRoomObjectType,obstacleMoves,requiresWallSlot,validateObstacleOutcomes} from './room-world.js';
 
 export const scenarioLimit=65536;
-const types=new Set(['door','window','fire_picture','picture','chair','table']);
-const wallTypes=new Set(['door','window','fire_picture','picture']);
 
 // Reconstruct known fields instead of trusting imported dimensions, flags or extra properties.
 export function validatedRoom(input){
@@ -19,18 +17,46 @@ export function validatedRoom(input){
   if(!Array.isArray(input.objects)||input.objects.length>room.width*room.height)throw new Error('Invalid room objects.');
   const ids=new Set(),slots=new Set([`${robot.x},${robot.y}`]);
   for(const item of input.objects){
-    if(!item||!types.has(item.type)||!inside(room,item.x,item.y))throw new Error('Invalid room object or position.');
+    if(!item||!isRoomObjectType(item.type)||!inside(room,item.x,item.y))throw new Error('Invalid room object or position.');
     if(typeof item.id!=='string'||!/^object-[1-9][0-9]{0,6}$/.test(item.id)||Number(item.id.slice(7))>input.revision||ids.has(item.id))
       throw new Error('Object IDs must be unique and match the room revision.');
     const slot=`${item.x},${item.y}`;
     if(slots.has(slot))throw new Error('Objects and robot start must occupy different slots.');
-    if(wallTypes.has(item.type)&&!wallSlot(room,item.x,item.y))throw new Error('Doors, windows and pictures need wall slots.');
+    if(requiresWallSlot(item.type)&&!wallSlot(room,item.x,item.y))throw new Error('Windows need wall slots.');
     const object={id:item.id,type:item.type,x:item.x,y:item.y};
+    if(item.type==='random_obstacle')object.outcomes=validateObstacleOutcomes(item.outcomes);
     if(item.type==='door'){
       if(typeof item.locked!=='boolean'||typeof item.open!=='boolean')throw new Error('Door states must be enabled or disabled.');
       Object.assign(object,{locked:item.locked,open:item.open});
+      if(Object.hasOwn(item,'opensToward')){
+        if(!directionNames.includes(item.opensToward))throw new Error('Choose a cardinal direction for the door swing.');
+        object.opensToward=item.opensToward;
+      }
+      if(Object.hasOwn(item,'randomizeOnStart')){
+        if(typeof item.randomizeOnStart!=='boolean')throw new Error('Random door state must be enabled or disabled.');
+        object.randomizeOnStart=item.randomizeOnStart;
+      }
+      if(Object.hasOwn(item,'toolsCanOpen')){
+        if(typeof item.toolsCanOpen!=='boolean')throw new Error('Door tool access must be enabled or disabled.');
+        object.toolsCanOpen=item.toolsCanOpen;
+      }
     }
     room.objects.push(object);ids.add(item.id);slots.add(slot);
+  }
+  for(const [index,item] of input.objects.entries()){
+    if(!Object.hasOwn(item,'candidatePositions'))continue;
+    const positions=item.candidatePositions;
+    if(item.type!=='fire_picture'||!Array.isArray(positions)||positions.length<2||positions.length>room.width*room.height)
+      throw new Error('A fire picture needs at least two candidate positions.');
+    const anchor=`${item.x},${item.y}`, seen=new Set();
+    room.objects[index].candidatePositions=positions.map(position=>{
+      if(!position||!inside(room,position.x,position.y))throw new Error('Keep fire picture candidates inside the room.');
+      const slot=`${position.x},${position.y}`;
+      if(seen.has(slot)||(slot!==anchor&&slots.has(slot)))throw new Error('Fire picture candidates must be distinct and on free slots.');
+      seen.add(slot);slots.add(slot);
+      return {x:position.x,y:position.y};
+    });
+    if(!seen.has(anchor))throw new Error('Include the fire picture’s original slot among its candidates.');
   }
   const moves=obstacleMoves(room,input.obstacleMoves);
   return {...room,revision:input.revision,smoke:input.smoke,robot:{x:robot.x,y:robot.y,heading:robot.heading},
@@ -69,11 +95,17 @@ export function loadRoom(storage,agentId){
 
 export function runDocument(run,{paused=false}={}){
   if(!run||!run.specification?.room?.configuration)throw new Error('Start a simulation before exporting its run.');
+  const decisions=run.events.filter(event=>event.decision);
   return {format:'prometheus.room-run',version:1,simulator:'room-grid-v1',actionProtocolVersion,simulation:true,operationalReady:false,
     exportedAt:new Date().toISOString(),phase:run.phase,paused:run.phase==='running'&&paused,
     finished:run.phase!=='running',missionRevision:run.missionRevision,roomRevision:run.roomRevision,
     specification:structuredClone(run.specification),initialRoom:validatedRoom(run.specification.room.configuration),
-    finalState:{robot:{...run.room.robot},smoke:run.room.smoke,objects:structuredClone(run.room.objects)},
-    summary:{eventCount:run.events.length,autonomousSteps:run.autonomousSteps,photos:[...run.photographed],findings:[...run.confirmed]},
+    finalState:{robot:{...run.room.robot},smoke:run.room.smoke,objects:structuredClone(run.room.objects),inventory:{...run.inventory},
+      damage:structuredClone(run.damage),immovableObstacleIds:[...run.immovableObstacles]},
+    summary:{eventCount:run.events.length,autonomousSteps:run.autonomousSteps,routeDecisionCount:decisions.length,
+      elapsedSeconds:run.elapsedSeconds,visitedCells:run.visited.length,observedCells:run.known.length,
+      scannedHeadings:Object.values(run.scanned).reduce((total,headings)=>total+headings.length,0),
+      replanCount:decisions.filter(event=>event.decision.replan).length,photos:[...run.photographed],findings:[...run.confirmed],
+      ...(run.skippedLockedDoors?.length?{skippedLockedDoorIds:[...run.skippedLockedDoors]}:{})},
     events:structuredClone(run.events)};
 }

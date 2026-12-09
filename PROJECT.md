@@ -15,6 +15,445 @@ read them end to end by default. Search or open individual milestones only when
 an earlier decision is relevant, and verify historical claims against current
 code.
 
+<!-- BEGIN ACTIVE IMPLEMENTATION QUEUE -->
+## Active implementation queue
+
+### CLI workflow
+
+On “do the next task”, read this section and the applicable repository guidance. Read the table top to bottom and take the earliest unfinished task whose prerequisites are complete and whose claim is available. Apply the same prerequisite and claim checks to an explicitly named task. Before editing, record the claim with your name, date and status. Sync the shared Git-backed log and publish the claim or coordinate it with collaborators before parallel work. Keep stable IDs and preserve completed records, claims and handoffs on reruns. If nothing is ready, report blockers or claims. Work on one task and stop after its handoff.
+
+Statuses are Pending, In progress, Blocked and Complete. Record changed files, verification commands and results, remaining work or blockers, and the claim disposition in the handoff. Mark Complete only after the required checks pass. Each implementation task requires focused unit coverage and a smoke check through the normal entry point (room builder/import, saved player, or scoped mission UI/API as applicable). Use controlled draws or seeded fixtures for random locks, repeated starts, planner variation and rare damage. Use offline browser fixtures and the disposable local schema runner in `.doc/testing.md` for scoped checks. Keep live credentials, paid calls, shared databases and hardware out of these runs.
+
+For each verification task, log commands and results. If a check fails, record the reproduction, insert a focused fix task before the checkpoint and add it as a prerequisite. Rerun the failing and affected checks before completing the checkpoint.
+
+Paths in tables refer to Valerian modules under `src/main/resources/public/valerian`, JS units under `tests/js/disaster`, browser specs under `tests/playwright` and Java classes under `ch.zhaw.prometheus`.
+
+### Verified in the checkout
+
+- **4A complete.** `room-simulation.js` routes manual and autonomous actions through the same function executor. `simulation-actions.test.mjs` checks correlated movement/turn calls, live collisions, faults and replay rejection. `mission-flow.spec.mjs` covers typed player feedback. The versioned simulated call/result contract is documented in `.doc/simulation-action-contract.md`. Physical integration stays deferred.
+- **2B/3A foundations.** `room-world.js` and `room-artifacts.js` store legacy open and lock flags and fixed image positions. `room-artifacts.test.mjs` covers round-trip and immutable initial/final run data. Keep legacy saved state and fixed placement working when introducing new options.
+- **5A foundation.** `stepSimulation` plans from observed objects and known cells, recomputes each step, and enforces a step limit. `simulation-actions.test.mjs` covers replanning after a new obstruction. Route comparisons currently count grid steps.
+- **6A/7A foundations.** Chairs and tables are already placeable solids. Scheduled moves are validated and applied before live collision checks, with occupied destinations rejected and fresh runs restoring the layout. The scheduled-move cases in `room-library.spec.mjs`, `room-workspace.spec.mjs` and `mission-flow.spec.mjs` cover persistence, collision, reset and timeline feedback. Robot fetch and pickup remain explicit placeholders.
+- **9A/10 foundations.** `mission-wizard.js` declares ten questions and appends five checks for the selected terrain, for 15 steps before review. `DisasterMissionAction` already invokes policy extraction through the runtime language-model gateway. `DisasterMissionConfigurationUnitTest` mocks that boundary and covers missing information and revision-bound review. The guided wizard and scoped configuration endpoint remain separate from that extraction path. `SavedMissionDetailsTest`, `mission-rooms.test.mjs` and `mission-flow.spec.mjs` cover scoped persistence, immutable room binding and explicit player Start. The audit below traces the full field and provider wiring.
+- **11 foundations.** `room-simulation.test.mjs` verifies first/all coverage, photo/observation evidence, avoid-closed routing, bounded execution and locked-door replanning. Current open-unlocked behavior excludes a door after its first lock failure. Preserve that behavior as an explicit preference when introducing tools.
+
+### 1. Room objects and visibility
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 1A | Complete | None | Update picture placement in `room-world.js`, `room-workspace.js`, `room-artifacts.js` and `SavedMissionDetails`. Both image types survive builder save, scoped binding and reopen on an interior tile. Existing boundary images and window restrictions still work. | Completed by Codex, 2026-12-07. See 1A handoff below. |
+| 1B-1 | Complete | None | Add interior walls through the builder, room import and Java snapshot validation. Use `room-world.js`, `room-simulation.js` and `simulation-action-executor.js`. A saved wall survives reopen, hides a target beyond it, and blocks manual movement and planner traversal. | Completed by Codex, 2026-12-07. See 1B-1 handoff below. |
+| 1B-2 | Complete | None | Update opacity in `room-world.js` and the furniture case in `room-simulation.test.mjs`. A target beyond either chair or table is visible in clear air while movement into each still blocks. Smoke retains its range. | Completed by Codex, 2026-12-07. See 1B-2 handoff below. |
+
+### 2. Door placement and starting states
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 2A | Complete | None | Extend door placement through `room-workspace.js`, `room-world.js`, `room-artifacts.js` and `SavedMissionDetails`. An unoccupied mid-room door survives scoped save/reopen, collides when closed and permits traversal when open. | Completed by Codex, 2026-12-07. See 2A handoff below. |
+| 2B-1 | Complete | 2A | Update builder, JS import and Java snapshot validation with explicit manual open, closed/unlocked and locked settings. Locked setups retain the tools-can-open selection across reopen while legacy flags preserve effective behavior. | Completed by Codex, 2026-12-07. See 2B-1 handoff below. |
+| 2B-2 | Complete | 2B-1 | Add saved random mode and run-start resolution via `room-workspace.js`, `room-artifacts.js`, `SavedMissionDetails`, `startSimulation` and `simulation-player.js`. Controlled draws cover all three states, independent doors and repeated outcomes on consecutive starts. Random locks are always tool-openable. Reset preserves the saved choice. | Completed by Codex, 2026-12-07. See 2B-2 handoff below. |
+
+### 3. Fire-image placement
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 3A-1 | Complete | 1A | Add candidate editing and validation through `room-workspace.js`, `room-artifacts.js` and `SavedMissionDetails`. A fire image retains multiple valid, distinct candidates across import and scoped save/reopen. Conflicting or invalid positions are rejected and legacy fixed images round-trip. | Completed by Codex, 2026-12-07. See 3A-1 handoff below. |
+| 3A-2 | Complete | 3A-1 | Resolve positions at `startSimulation` and verify through `simulation-player.js` run/reset and run exports. Each candidate-based image appears exactly once at an eligible tile per start. Controlled starts exercise alternatives, collision handling and legacy fixed placement without mutating the snapshot. | Completed by Codex, 2026-12-07. See 3A-2 handoff below. |
+| V1 | Complete | 1B-1, 1B-2, 2B-2, 3A-2 | Verify the rooms library and scoped room-to-player workflow. Save, export/import, bind and reopen a room; check walls, furniture transparency, freestanding doors, manual/random states, candidate placement and reset using controlled draws and a legacy room. Use room library/workspace and mission-room integration specs. | Completed by Codex, 2026-12-07. See V1 handoff below. |
+
+### 4. Simulated commands and observable feedback
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 4B-1 | Complete | V1 | Persist a door orientation through builder, `room-artifacts.js` and `SavedMissionDetails`. Verify opposite approach sides can be represented and older doors retain compatible opening behavior. | Completed by Codex, 2026-12-07. See 4B-1 handoff below. |
+| 4B-2 | Complete | 4B-1 | Extend `simulation-actions.js`, executor, player and existing automatic door dispatch. From opposite sides, the successful verb reverses. A wrong attempt leaves the door closed and returns typed actionable feedback. Existing move/turn and contract replay checks pass. | Completed by Codex, 2026-12-07. See 4B-2 handoff below. |
+| 4C-1 | Complete | 4B-2 | Add simulated pickup at the original start via the action contract and executor. Out-of-reach pickup fails, successful pickup updates run inventory and emits feedback, and a fresh player run starts without tools. | Completed by Codex, 2026-12-07. See 4C-1 handoff below. |
+| 4C-2 | Complete | 4C-1 | Implement typed tool attempts in the executor, observation projection in `room-simulation.js` and player feedback. Tool attempts succeed for permitted locks and fail for resistant locks. Before an attempt, planner observations, responses and decision logs reveal no hidden tool-openability. | Completed by Codex, 2026-12-07. See 4C-2 handoff below. |
+
+### 5. Robot planning and replanning
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 5A | Complete | 4B-2 | Extend `stepSimulation` route comparison to account for turns and door attempts. A clearly faster known open route beats a shorter route with door costs. New feedback changes the plan within the existing step bound. | Completed by Codex, 2026-12-07. See 5A handoff below. |
+| 5B | Complete | 5A, 4C-2 | Compare exploration with return-to-start, pickup and retry in `room-simulation.js`. Paired observation fixtures choose each branch when estimated time and uncertainty favor it. Failed tool attempts update memory and prevent fruitless repeated retries. | Completed by Codex, 2026-12-07. See 5B handoff below. |
+| 5C-1 | Complete | 5B | Add controlled tie variation to planner choices. Fixed inputs and draws reproduce the trace. Different draws can select different viable near-ties while hard bounds and clearly superior choices hold. | Completed by Codex, 2026-12-07. See 5C-1 handoff below. |
+| 5C-2 | Complete | 5C-1 | Surface substantive observations, alternatives, estimates and route changes through `room-simulation.js`, `simulation-player.js` and `runDocument`. A paired fixture exposes the decisive tradeoff and a feedback-triggered replan in the player and export. | Completed by Codex, 2026-12-07. See 5C-2 handoff below. |
+| V2 | Complete | 5C-2 | Verify through the player and action units: move/turn collisions, opposite door approaches, failed attempts, tool pickup and outcomes, faster open detour, explore versus retrieve, controlled variation and step-limit partial reports. Inspect request/result and decision traces. | Completed by Codex, 2026-12-07. See V2 handoff below. |
+
+### 6. Fixed and random obstacles
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 6A-1 | Complete | V1 | Extend fixed obstacle types with bins and cabinets in builder, import, Java snapshot and observed traversal/collision checks. Chairs, bins and cabinets survive reopen and block traversal, including the approach to doors. | Completed by Codex, 2026-12-07. See 6A-1 handoff below. |
+| 6A-2 | Complete | 6A-1, 3A-2 | Persist configurable random tile outcomes and resolve them through `startSimulation`. Controlled runs realize empty and supported obstacle outcomes, including at a door approach. Placement validity and room revision survive reset without mutation. | Completed by Codex, 2026-12-07. See 6A-2 handoff below. |
+
+### 7. Simulate obstacle relocation
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 7A | Complete | 6A-2, V2 | Add a light-object relocation request to `simulation-actions.js` and the executor. Reuse scheduled-move world checks where applicable. Moving a reachable light object to a free destination updates its pose and reports result and simulated elapsed time in the player and export. | Completed by Codex, 2026-12-07. See 7A handoff below. |
+| 7B | Complete | 7A | Verify live occupancy, route collision and doorway clearance in `room-world.js`, executor and player. A competing scheduled move can invalidate the destination. Failure leaves the object in place; the doorway approach remains blocked until a successful move. | Completed by Codex, 2026-12-07. See 7B handoff below. |
+| 7C | Complete | 7B | Add heavier-object outcomes and simulated time/risk in the executor. Controlled fixtures cover immovable and slow outcomes, rare object and robot damage, and the ordinary no-damage path. Feedback records actual effects and resulting run state. | Completed by Codex, 2026-12-07. See 7C handoff below. |
+
+### 8. Decide whether to relocate obstacles
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 8B-1 | Complete | 7B | Add destination selection using observed geometry and occupancy in `room-simulation.js`. A legal reachable choice clears the intended route; a full room produces no candidate. Climbing and stepping onto furniture are excluded. | Completed by Codex, 2026-12-07. See 8B-1 handoff below. |
+| 8A | Complete | 8B-1, 7C | Compare estimated relocation time and risk with detours in the planner and decision trace. Paired room and doorway cases choose relocation when favorable and detour when faster or safer. | Completed by Codex, 2026-12-08. See 8A handoff below. |
+| 8B-2 | Complete | 8A | Feed relocation outcomes into planner memory. A stale or infeasible destination, immovable obstacle or failed relocation leads to a legal alternative, detour or bounded blockage report. | Completed by Codex, 2026-12-08. See 8B-2 handoff below. |
+| V3-F1 | Complete | 8B-2 | Preserve and validate optional room `obstacleMoves` in `SavedMissionDetails`, matching the browser contract. Add snapshot and scoped room-to-mission coverage. A real saved mission reopens with its schedule, the move applies at the specified step, and a fresh Start repeats it. Rerun the V3 reproduction and affected checks. | Completed by Codex, 2026-12-08. See V3-F1 handoff below. |
+| V3 | Complete | V3-F1 | Verify fixed/random setup, including a door approach, plus scheduled and robot relocation, occupied destinations, heavy and rare-damage fixtures, collision refresh, detour comparison and bounded replanning. Inspect player and export and repeat after reset. | Completed by Codex, 2026-12-08. See V3 rerun below. |
+
+### 9. Adaptive Valerian mission chat
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 9A | Complete | None | Trace all 15 steps for each terrain from `mission-wizard.js` through `MissionReviewController`, `DisasterMissionAction`, `DisasterMissionPolicy` and `task-specification.js`. Record which fields change mission state, execution, or feedback and which only provide context. Trace gateway and configuration selection without assuming provider/model; verify the scoped text entry and mocked extraction contracts offline. | Completed by Codex, 2026-12-08. See 9A audit below. |
+| 9B | Complete | 9A, 10A-1 | Replace guided setup in `mission-flow.js` and cockpit mounting with a room-backed plain-language chat. Normal Start a mission flow accepts a selected saved room and text, and contains no room suitability, robot suitability or robot selection questions. Existing saved records reopen after migration/defaulting. | Codex, 2026-12-08 |
+| 9C-1 | Complete | 9B | Connect scoped multi-turn submission to the existing gateway through the path verified in 9A. Mocked turns infer supported details from the room and text, retain prior answers across turns and leave the draft intact on extraction failure. | Codex, 2026-12-08 |
+| 9C-2 | Complete | 9C-1 | Apply 10A-1 validation to turn feedback. Complete requests proceed to review; essential omissions, ambiguities and conflicts get focused questions; unsupported requests get simulator capabilities and an actionable alternative. Verify all branches through chat fixtures. | Codex, 2026-12-08 |
+
+### 10. Structured mission handoff
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 10A-1 | Complete | 9A | Extend the existing mission contract in `task-specification.js`, `SavedMissionDetails` and the scoped configuration path with room revision, objective, target, preferences and hard constraints. Round-trip valid values, return structured validation for missing essentials or conflicts, and preserve old missions. Chat consumes that validation in 9C-2. | Completed by Codex, 2026-12-08. See 10A-1 handoff below. |
+| 10B | Complete | 9C-2 | Connect validated chat output through existing scoped mission storage/integration to the simulated robot consumer in `simulation-player.js`. Verify same room revision and effective payload across review, save and reopen, rejection of wrong scope/stale revisions, and execution only after explicit Start. | Codex, 2026-12-08 |
+
+### 11. Observable search preferences
+
+| ID | Status | Prerequisites | Entry points and acceptance | Claim / handoff |
+|---|---|---|---|---|
+| 11A | Complete | 10B, 5B | Wire skip-locked through the payload, planner and executor. Once lock evidence exists, neither further opening nor tool retrieval for that door occurs. Paired player runs show a detour or reported blockage and exercise the tool-enabled case. | Codex, 2026-12-08 |
+| 11B | Complete | 10B, 5A | Apply speed and thoroughness to search time priorities and coverage in `room-simulation.js`; reuse first/all and evidence controls. Paired runs on the same layout change action time/coverage and preserve hard constraints, evidence settings and accurate reports. | Codex, 2026-12-08 |
+| 11C | Complete | 10B, 8A | Apply carefulness to route/action risk comparisons. Identical scenarios with paired settings produce explainable differences in routes, actions, coverage and report tradeoffs while respecting hard constraints. | Codex, 2026-12-08 |
+| V4 | Complete | V3, 11A, 11B, 11C | Verify scoped room selection, chat turns, focused clarifications and unsupported alternatives, validated payload/reopen, review and explicit Start. Compare identical seeded player scenarios for skip-lock, speed, thoroughness and carefulness, including coverage/evidence and reports. | Codex, 2026-12-08 |
+| V5 | Complete | V1, V2, V3, V4 | Run `npm test` and the isolated `.doc/testing.md` Java + Playwright acceptance command with `--java-tests all --browser --browser-spec tests/playwright`, using supported tooling and disposable fixtures. Run representative room-to-mission journeys, including legacy reopen, seeded doors/images/obstacles, feedback/replans, chat and paired preferences. Record commands, counts, expected skips and evidence paths. | Codex, 2026-12-08 to 2026-12-09 |
+
+Order is table order among ready tasks. The explicit prerequisites govern forward references: 10A-1 can run after 9A and before 9B, and 8B-1 precedes 8A.
+
+### Offline setup baseline (2026-12-07)
+
+- Uploaded snapshot reference supplied by the user: 195 JS tests passed. Fresh checkout results: `npm test` passed 195/195 and `npm run test:room:unit` passed 43/43. The six README `node --check` commands passed.
+- Database-free Java units: `bash ./mvnw -o -Dtest=SavedMissionDetailsTest,DisasterMissionConfigurationUnitTest test` passed the four room snapshot tests, with four setup errors because Mockito could not self-attach on this Java 25 host. Retrying the same command with `"-DargLine=-javaagent:$HOME/.m2/repository/org/mockito/mockito-core/5.20.0/mockito-core-5.20.0.jar"` passed 8/8. This was a command-line override for that run.
+- Browser fixture smoke: `PROMETHEUS_SKIP_WEBSERVER=true PROMETHEUS_BASE_URL=http://127.0.0.1:49193 npm run test:room:browser -- --output <temp-directory>`. All 19 cases stopped before test bodies because the Playwright Chromium executable was missing. Retried with `PLAYWRIGHT_CHROMIUM_CHANNEL=chrome`; Chrome exited with SIGABRT at launch (19 cases blocked, with some cleanup attempts returning EPERM). Rerun with a launchable browser in a supported environment. These launch failures provide no product verdict.
+- Browser smoke follow-up: installed the matching Playwright browser with `./node_modules/.bin/playwright install chromium --only-shell`. Reran the same offline room smoke command with `PLAYWRIGHT_CHROMIUM_CHANNEL` unset so Playwright used its dedicated headless browser. All 19 tests passed (17.4 s).
+- Full scoped Java and Playwright smoke/regression pending. The isolated runner needs a permitted local MySQL service/admin setup. PyMySQL imports from `target/test-python` via `PYTHONPATH`; the setup session's loopback check did not establish a connection to MySQL on port 3306. Use the documented disposable-schema runner with the Playwright browser for this Mac.
+
+### 1A handoff (2026-12-07)
+
+- Interior and boundary picture placement now use the same builder, room import and saved mission validation rules. Doors and windows still require boundary slots.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `SavedMissionDetails.java`, the room artifact and saved snapshot unit tests, the room library and mission flow browser specs, and `.doc/valerian-room-simulation.md`.
+- `npm test` passed 195/195. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 4/4. Offline `npm run test:room:browser` passed 19/19 with the dedicated headless browser and the fixture origin at port 49193.
+- The isolated runner `python3 tests/gptlive/run_acceptance.py --java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled against a disposable local MySQL schema. Both runs exercised builder placement, mission save, player reopen and execution with interior pictures. Logs are in `target/gptlive-acceptance-9088e946a2/`.
+- Claim closed. No remaining 1A work. Next ready task is 1B-1.
+
+### 1B-1 handoff (2026-12-07)
+
+- Added the Interior wall tool and wall display in the builder, mission preview and player. Walls can occupy any free room tile, including a tile next to the perimeter. They persist through room export/import and scoped mission save/reopen. Walls hide targets beyond them, return `WALL_BLOCKED` when a manual move hits them, and are excluded from planned routes.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `room-simulation.js`, `simulation-action-executor.js`, `mission-rooms.js`, `simulation-player.js`, `SavedMissionDetails.java` and the room/simulation guide. Extended the room artifact, simulation, Java snapshot, room library and mission flow tests.
+- `npm test` passed 196/196. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 4/4. Offline `npm run test:room:browser` passed 19/19 using the dedicated headless browser and fixture origin at port 49193.
+- The disposable-schema runner `python3 tests/gptlive/run_acceptance.py --java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Both runs exercised wall placement, scoped save and player reopen. Logs are in `target/gptlive-acceptance-32894e7168/`.
+- Claim closed. No remaining 1B-1 work. Next ready task is 1B-2.
+
+### 1B-2 handoff (2026-12-07)
+
+- Separated line-of-sight checks from traversal rules. Chairs and tables let the robot see past them in clear air, still block manual movement and planned routes, and preserve the one-cell smoke range. Interior walls and closed doors still block sight.
+- Changed `room-world.js`, `room-workspace.js`, `.doc/valerian-room-simulation.md`, `room-simulation.test.mjs` and `room-workspace.spec.mjs`.
+- `npm test` passed 197/197. Offline `npm run test:room:browser` passed 20/20 in the dedicated headless browser. The browser smoke confirmed visibility past both furniture types and a typed blocked movement result.
+- Claim closed. No remaining 1B-2 work. Next ready task is 2A.
+
+### 2A handoff (2026-12-07)
+
+- Doors can occupy free interior or boundary tiles. The builder, room import and Java snapshot validation share this placement rule. Windows still require boundary tiles. Both open and closed freestanding doors retain their saved states; movement is blocked when closed and allowed when open.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `SavedMissionDetails.java` and the room/simulation guide. Extended the room artifact, simulation, Java snapshot and scoped mission flow tests.
+- `npm test` passed 198/198. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 4/4. The isolated runner `python3 tests/gptlive/run_acceptance.py --java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Both browser runs verified building, saving and reopening interior doors with both states. Logs are in `target/gptlive-acceptance-1c8668dcab/`.
+- Claim closed. Next ready task is 2B-1.
+
+### 2B-1 handoff (2026-12-07)
+
+- The builder offers Open, Closed (unlocked) and Locked. Locked doors save the optional boolean `toolsCanOpen` through room import/export, the library and scoped snapshots. Older scenarios retain their existing `open` and `locked` flags. Robot observations omit the new setting. Implementing the tool-assisted action remains in 4C.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `room-simulation.js`, `simulation-action-executor.js`, `SavedMissionDetails.java` and the room/simulation guide. Updated artifact, simulation, Java snapshot and browser tests.
+- `npm test` passed 199/199. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 4/4. Offline `npm run test:room:browser` passed 20/20 in headless Chromium, including both saved lock choices on reload. The isolated runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Logs are in `target/gptlive-acceptance-729873faa5/`.
+- Claim closed. Next ready task is 2B-2.
+
+### 2B-2 handoff (2026-12-07)
+
+- Added **Random at run start** to the builder and saved room format. Each random door independently draws open, closed and unlocked, or locked at Start. Random locks are marked tool-openable. Consecutive runs can repeat outcomes. Ready previews show the saved mode, and run exports preserve the resolved initial state.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `room-simulation.js`, `simulation-player.js`, `mission-rooms.js`, `SavedMissionDetails.java` and the simulator guide. Updated snapshot, artifact, simulation and browser coverage.
+- `npm test` passed 200/200. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 4/4. Offline `npm run test:room:browser` passed 20/20. The isolated runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled, including the saved random mode, controlled player start, report export and reload. Logs are in `target/gptlive-acceptance-400d8ae736/`.
+- Claim closed. Next ready task is 3A-1.
+
+### 3A-1 handoff (2026-12-07)
+
+- The room builder can add and remove fire picture candidate slots. Each list includes the original tile and reserves distinct free slots. JS and Java reject invalid coordinates and conflicts with the robot, objects or another picture. The builder and mission preview mark alternatives as F?. Existing fixed layouts still round-trip. Candidate selection at Start is task 3A-2.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `mission-rooms.js`, `SavedMissionDetails.java`, the simulator guide and the room artifact, Java snapshot, room library and mission flow tests.
+- `npm test` passed 201/201. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 5/5. Offline `npm run test:room:browser` passed 20/20. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Browser checks covered editing, reservation, export/import, reopen and scoped mission persistence. Logs are in `target/gptlive-acceptance-600738625b/`.
+- Claim closed. Next ready task is 3A-2.
+
+### 3A-2 handoff (2026-12-07)
+
+- Start draws one eligible tile per candidate-based picture, keeps the same picture ID, and records the resolved position in the run snapshot. The choice excludes the robot, other objects and tiles outside the room. If a direct caller supplies a room with no eligible slot, Start reports the issue. Fixed pictures keep their positions and the saved candidate list survives reset and reload.
+- Changed `room-simulation.js`, `simulation-player.js` and the simulator guide. Extended artifact units and the scoped mission flow to exercise controlled outcomes, collision filtering, reset and report export.
+- `npm test` passed 203/203 and offline `npm run test:room:browser` passed 20/20. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Logs are in `target/gptlive-acceptance-0d327ad2ba/`.
+- Claim closed. Next ready task is V1.
+
+### V1 handoff (2026-12-07)
+
+- Verified room-library save, export/import, mission binding and reopen. Coverage included interior walls blocking sight and routes, visibility past impassable chairs/tables, freestanding doors and manual lock settings, independent controlled random door draws, one picture per candidate list, run-report placement and reset. The legacy mission-room case verified revision binding with fixed images and existing room objects.
+- `npm test` passed 203/203. `env -u PLAYWRIGHT_CHROMIUM_CHANNEL PROMETHEUS_SKIP_WEBSERVER=true PROMETHEUS_BASE_URL=http://127.0.0.1:49193 npm run test:room:browser -- --output /tmp/prometheus-v1-room-browser` passed 20/20.
+- The disposable-schema command `python3 tests/gptlive/run_acceptance.py --java-tests SavedMissionDetailsTest --browser --browser-spec tests/playwright/mission-room-integration.spec.mjs --browser-spec tests/playwright/mission-flow.spec.mjs --browser-spec tests/playwright/mission-flow-resilience.spec.mjs` passed 5/5 Java tests and 14/14 browser cases in each Live mode. Used the dedicated headless browser, local MySQL on port 33306, and PyMySQL from `target/test-python`. Logs are in `target/gptlive-acceptance-6ffd9d5f74/`. The runner removed its disposable schema and account.
+- Only `PROJECT.md` changed for this checkpoint. Claim closed. Next ready task is 4B-1.
+
+### 4B-1 handoff (2026-12-07)
+
+- The builder can save an optional cardinal `opensToward` direction, the side the door swings into. Portable rooms and Java mission snapshots preserve it, and the simulator displays it on the door tile. Older doors keep their existing opening behavior. Applying push/pull by approach side is task 4B-2.
+- Changed `room-world.js`, `room-workspace.js`, `room-artifacts.js`, `simulation-actions.js`, `simulation-player.js`, `SavedMissionDetails.java`, the simulator guide and the relevant artifact, snapshot and browser tests.
+- `npm test` passed 203/203. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 5/5. Offline `npm run test:room:browser` passed 20/20. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled, verifying opposite swing directions in saved rooms and the mission player. Logs are in `target/gptlive-acceptance-ae01d7cd8f/`.
+- Claim closed. Next ready task is 4B-2.
+
+### 4B-2 handoff (2026-12-07)
+
+- The planner and action executor use the saved swing side to choose and validate push or pull. A wrong method leaves the door closed and reports the required method. A perpendicular approach returns a retryable repositioning result. The manual room controls support explicit attempts, and player timelines show the opening method. Doors without a saved swing retain their legacy action contract.
+- Changed `room-world.js`, `room-simulation.js`, `simulation-actions.js`, `simulation-action-executor.js`, `room-workspace.js` and the simulator/action guides. Extended action, simulation and browser tests.
+- `npm test` passed 205/205, including replay, move and turn coverage. Offline `npm run test:room:browser` passed 21/21, including a wrong-method attempt and successful retry. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled. Logs are in `target/gptlive-acceptance-8d2fd12419/`.
+- Claim closed. Next ready task is 4C-1.
+
+### 4C-1 handoff (2026-12-07)
+
+- `pick_up` accepts the simulated `door-tools` target at the original starting tile. Away from that tile it returns retryable `OUT_OF_REACH`. Pickup records inventory in the player, timeline and run report. Repeated pickup reports that the tools are already carried, and every new run starts empty.
+- Changed `room-simulation.js`, `simulation-actions.js`, `simulation-action-executor.js`, `room-artifacts.js`, `room-workspace.js`, `simulation.html`, `simulation-player.js`, the action and room guides, and action and mission-flow tests.
+- The first room smoke run found an extra option in the perceived-target list. Moved pickup to a dedicated button and reran the suite. `npm test` passed 206/206. Offline `npm run test:room:browser` passed 21/21. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 7/7 with Live enabled and 7/7 with Live disabled, including pickup feedback, report inventory and a fresh run. Logs are in `target/gptlive-acceptance-6dcdb50dfa/`.
+- Claim closed. Next ready task is 4C-2.
+
+### 4C-2 handoff (2026-12-07)
+
+- Added `use_door_tools` to the simulation contract and player. The robot needs the kit, a reachable perceived lock, the correct approach on oriented doors, and permission from the mission door policy. Success unlocks and opens the door. A resistant attempt returns `DOOR_TOOL_RESISTED`, leaves it closed, and marks the door blocked for routing. Legacy locks with no tool setting are resistant.
+- The existing observation projection omits the saved tool setting. The paired action test verifies identical planner observations, pre-attempt responses and event logs across permitted, resistant and legacy locks. Added player controls and timeline checks for both outcomes. Automatic tool retrieval and retry decisions are task 5B.
+- Changed `simulation-actions.js`, `simulation-action-executor.js`, `simulation.html`, `simulation-player.js`, `room-workspace.js`, the simulator/action guides and action/mission-flow tests.
+- `npm test` passed 208/208. Offline `npm run test:room:browser` passed 21/21. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 9/9 with Live enabled and 9/9 with Live disabled. Logs are in `target/gptlive-acceptance-2c00ea3935/`.
+- Claim closed. Next ready task is 5A.
+
+### 5A handoff (2026-12-07)
+
+- The planner compares known routes by position and heading. The estimate charges one time unit for a tile move or clockwise quarter turn and three for a door attempt. It can choose a longer open detour, recalculates from fresh observations after actions, and retains the existing step bound.
+- Changed `room-simulation.js`, the simulator guide, and the room artifact, simulation and browser workspace tests. The first browser run exposed three fixtures that assumed a door would open despite an available detour. Made the door the only exit in those cases to keep testing door opening and report snapshots. Added a separate detour fixture and reran the affected checks.
+- `npm test` passed 210/210, including weighted route and live obstruction cases. Offline `npm run test:room:browser` passed 22/22. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 9/9 with Live enabled and 9/9 with Live disabled. Logs are in `target/gptlive-acceptance-b546c9366b/`.
+- Claim closed. Next ready task is 5B.
+
+### 5B handoff (2026-12-07)
+
+- When a locked door blocks a route, the planner compares an exploration frontier with going back to the original start, picking up the kit and approaching a known lock. It prefers a known route to evidence. The comparison uses the existing travel and turn estimates, one pickup unit, four uncertainty units for an untested lock and eight for exploration beyond the visible frontier. It uses observations and action feedback for lock decisions.
+- The executor stores resistant locks in run memory. The planner skips them after one failed tool attempt and retains the existing door policy and step bound. Changed `room-simulation.js`, `simulation-action-executor.js`, the simulator guide, and simulation, room-workspace and mission-flow tests.
+- `npm test` passed 212/212, including matched exploration and tool-retrieval cases. Offline `npm run test:room:browser` passed 23/23, including return, pickup and successful opening through the room UI. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 9/9 with Live enabled and 9/9 with Live disabled. The player verified one resistant attempt followed by a blocked result. Logs are in `target/gptlive-acceptance-c82d859844/`.
+- Claim closed. Next ready task is 5C-1.
+
+### 5C-1 handoff (2026-12-07)
+
+- The planner keeps viable first steps whose estimates are within one time unit of the best choice, and uses the run draw to pick among them. It retains a viable choice while turning on the same tile. Known paths to evidence still take priority over speculative routes, and the step limit still applies.
+- Changed `room-simulation.js`, the simulator guide and the simulation, room-workspace and mission-flow tests. Updated the old no-turn fixture to distinguish a clear winner from a legitimate near-tie, and supplied controlled draws for browser fixtures that assert exact traces.
+- `npm test` passed 213/213, including 12 consecutive reruns. Offline `npm run test:room:browser` passed 24/24, including different controlled draws and a repeated draw through the room UI. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 9/9 with Live enabled and 9/9 with Live disabled. Logs are in `target/gptlive-acceptance-61f0b343d9/`.
+- Claim closed. Next ready task is 5C-2.
+
+### 5C-2 handoff (2026-12-07)
+
+- Player timeline entries expand to show observed objects, the chosen route, available alternatives, estimated time, and uncertainty. When feedback prompts replanning, the entry names the result and links it to the previous step and route. Run JSON carries the same decision on each applicable event, with decision and replan counts in the summary.
+- Changed `room-simulation.js`, `simulation-player.js`, `room-artifacts.js`, the simulator guide and action/mission-flow tests. The fixtures verify both tool retrieval and further exploration, a blocked movement and subsequent detour, and omission of the hidden lock setting from the decision.
+- `npm test` passed 213/213. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 11/11 with Live enabled and 11/11 with Live disabled. Logs are in `target/gptlive-acceptance-41b7a3f777/`.
+- Claim closed. Next ready task is V2.
+
+### V2 handoff (2026-12-07)
+
+- Verified action request/result correlation, movement and turn geometry, collision feedback, push/pull from opposite sides, tool pickup and reset, both lock outcomes, weighted detours, controlled near-ties and partial results at the step limit.
+- Inspected the paired exported decision traces. Request IDs matched response IDs, the locked-door feedback referenced the correct step, and the event stream omitted the hidden lock setting. The near lock chose tools at 8 estimated units over exploration at 10. The farther lock chose exploration at 10 over tools at 14. Both runs captured evidence within the step bound.
+- `npm test` passed 213/213. `env -u PLAYWRIGHT_CHROMIUM_CHANNEL PROMETHEUS_SKIP_WEBSERVER=true PROMETHEUS_BASE_URL=http://127.0.0.1:49193 npm run test:room:browser -- --output /tmp/prometheus-v2-room-browser` passed 24/24.
+- The disposable-schema command `python3 tests/gptlive/run_acceptance.py --java-tests SavedMissionDetailsTest --browser --browser-spec tests/playwright/mission-flow.spec.mjs --browser-spec tests/playwright/mission-flow-resilience.spec.mjs --browser-spec tests/playwright/mission-room-integration.spec.mjs` passed 5/5 Java tests and 18/18 browser cases in each Live mode. Used dedicated headless Chromium, MySQL on port 33306 and PyMySQL from `target/test-python`. Logs are in `target/gptlive-acceptance-6fcc019d56/`. The runner removed its disposable schema and account.
+- Only `PROJECT.md` changed for this checkpoint. Claim closed. Next ready task is 6A-1.
+
+### 6A-1 handoff (2026-12-07)
+
+- Added fixed bins and cabinets through the room builder, scenario import, Java mission snapshots and the mission preview/player. Like existing furniture, both block movement and stay visible without occluding farther tiles. A unit fixture verifies typed collisions and rerouting around each obstacle on a door approach.
+- Changed `room-world.js`, `room-artifacts.js`, `room-workspace.js`, `mission-rooms.js`, `simulation-player.js`, `simulation-action-executor.js`, `SavedMissionDetails.java`, the simulator guide and the corresponding tests.
+- `npm test` passed 214/214. The first `SavedMissionDetailsTest` run found that the new cabinet in the test fixture overlapped an existing window test position. Moved the cabinet to a free tile and reran with `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test`, passing 5/5. Offline `npm run test:room:browser` passed 24/24.
+- The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 11/11 with Live enabled and 11/11 with Live disabled. It verified both obstacles in the reopened mission player. Logs are in `target/gptlive-acceptance-63e869e672/`.
+- Claim closed. Next ready task is 6A-2.
+
+### 6A-2 handoff (2026-12-07)
+
+- The builder saves random obstacle tiles with two or more distinct, equally likely outcomes selected from empty, chair, table, bin and cabinet. Saved tiles reserve their slots and may be placed on a door approach. Each Start resolves them on the run copy. Room and mission snapshots keep the configuration and revision, while run exports show the selected layout.
+- Changed `room-world.js`, `room-artifacts.js`, `room-simulation.js`, `room-workspace.js`, `mission-rooms.js`, `simulation-player.js`, `SavedMissionDetails.java`, the simulator guide and the corresponding tests.
+- `npm test` passed 215/215, including all five outcomes and movement at a door approach. `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 6/6. Offline `npm run test:room:browser` passed 24/24.
+- The first scoped browser run timed out during access-code checking, before the random-tile assertions. The disposable-schema rerun with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 11/11 with Live enabled and 11/11 with Live disabled, including empty and cabinet outcomes in the same mission. Logs are in `target/gptlive-acceptance-655e98ecf9/`.
+- Claim closed. Next ready task is 7A.
+
+### 7A handoff (2026-12-07)
+
+- Added `relocate_obstacle` for visible chairs and bins adjacent to the robot. The target moves one tile into a free orthogonal neighbor and remains there for the run. Relocation and scheduled moves share a live occupancy check. Each success reports its source, destination and two simulated seconds in the player timeline and exported action response.
+- Changed `room-world.js`, `simulation-actions.js`, `simulation-action-executor.js`, `simulation.html`, `simulation-player.js`, the simulator and action guides, and action and mission-flow tests.
+- `npm test` passed 217/217. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 12/12 with Live enabled and 12/12 with Live disabled. The player fixture moved a bin off a door approach and verified the resulting pose and elapsed time in its export. Logs are in `target/gptlive-acceptance-58d74b166d/`.
+- Claim closed. Next ready task is 7B.
+
+### 7B handoff (2026-12-07)
+
+- Verified the live occupancy check when a scheduled chair move takes the proposed destination immediately before relocation. The response is retryable `DESTINATION_OCCUPIED`, the bin remains on the doorway approach, and a robot move is still blocked. Relocation to a free tile clears the approach and lets the robot enter the doorway.
+- Added action and mission-player regression coverage and updated the simulator guide. The player refreshes its destination choices after rejection. Its timeline and export show the competing scheduled move, blocked relocation and successful retry.
+- `npm test` passed 218/218. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 12/12 with Live enabled and 12/12 with Live disabled. Logs are in `target/gptlive-acceptance-a679bb71dd/`.
+- Claim closed. Next ready task is 7C.
+
+### 7C handoff (2026-12-07)
+
+- Tables and cabinets can be relocated. An eligible attempt has a 25% chance of discovering an immovable obstacle and costs three simulated seconds in that case. A successful heavy move costs six seconds. It has a 2% chance of object damage and a separate 1% chance of robot damage. Immovable obstacles and damage counts are tracked per run. Damage is recorded without a movement penalty.
+- Changed `room-world.js`, `room-simulation.js`, `simulation-action-executor.js`, `simulation-player.js`, `room-artifacts.js`, both simulator guides and the action and mission-flow tests.
+- `npm test` passed 219/219 with controlled draws for immovable, undamaged, object damage and robot damage outcomes. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 13/13 with Live enabled and 13/13 with Live disabled. Logs are in `target/gptlive-acceptance-655c506697/`.
+- Claim closed. Next ready task is 8B-1.
+
+### 8B-1 handoff (2026-12-07)
+
+- Added an observation-based relocation destination selector. It requires a visible reachable obstacle and excludes unobserved or occupied tiles, tiles outside the room, and any tiles reserved by the intended route. A full area returns no candidate. The player uses the same selector and shows when no known free tile is available.
+- Changed `room-simulation.js`, `simulation-player.js`, the simulator guide and the simulation and mission-flow tests. In the contested destination browser fixture, cleared the sightline to the candidate so both initial choices are actually observed. The existing executor continues to verify live occupancy.
+- `npm test` passed 221/221. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 13/13 with Live enabled and 13/13 with Live disabled. Logs are in `target/gptlive-acceptance-05e3e28599/`.
+- Claim closed. Next ready task is 8A.
+
+### 8A handoff (2026-12-08)
+
+- The planner now compares known detours with hypothetical relocation of a visible adjacent obstacle. A relocation plan must traverse the cleared tile and avoids the proposed new obstacle location. The estimate includes the shared relocation time and four added units for heavy-object risk. A relocation must beat an equally available detour to enter the near-tie choice. The player and run report show the destination, estimated units and risk.
+- Updated the planner, executor, player, room world, simulator guide and tests. Older fixtures that specifically verify detours or mandatory door use now prevent relocating their blocking objects, so those cases still test the intended behavior.
+- `npm test` passed 222/222. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 15/15 with Live enabled and 15/15 with Live disabled. The paired doorway trace chose bin relocation at six estimated units and chose a ten-unit detour when the cabinet relocation scored fourteen. Logs are in `target/gptlive-acceptance-e4ef1235c4/`.
+- Claim closed. Next ready task is 8B-2.
+
+### 8B-2 handoff (2026-12-08)
+
+- Relocation failures inform the next plan. The simulator excludes a failed source/destination pair while the observation still supports it. An observed move or a later observation of the destination clearing makes the updated option eligible again. Immovable obstacles are skipped for the run. If no viable route remains, the player reports `RELOCATION_BLOCKED`, or limited coverage if evidence was already collected.
+- Changed the simulator planner, executor, guides, unit fixtures and player mission-flow spec. Tests cover an alternate destination, selecting a detour, stale target feedback, a cleared destination becoming eligible again, and one failed attempt followed by bounded blockage. The browser check verifies that the immovable object remains on the approach.
+- `npm test` passed 226/226. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests none --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 16/16 with Live enabled and 16/16 with Live disabled. Logs are in `target/gptlive-acceptance-586e02a657/`.
+- Claim closed. Next ready task is V3.
+
+### V3 handoff (2026-12-08)
+
+- Existing checks passed for fixed and random obstacle placement, contested destinations, light and heavy relocation, controlled damage, and detours or bounded blockage. A controlled local replay of the contested destination scenario produced the same 10 events and the same initial and final layouts after reset.
+- Scoped persistence failed a separate reproduction. A square room with a chair at (3, 3) and `obstacleMoves: [{objectId: "object-1", action: 2, x: 1, y: 0}]` loses that field after `SavedMissionDetails.write` and `read`. Java normalizes the layout without carrying the schedule forward. The existing browser scheduled-move fixtures inject the room snapshot directly, so they pass without covering this boundary.
+- Reproduction source is in `/tmp/prometheus-v3-schedule.pJXxEX/V3Schedule.java`. From the repo root, run `java -cp "target/classes:$(cat target/gptlive-acceptance-90420a0ce1/classpath.txt)" /tmp/prometheus-v3-schedule.pJXxEX/V3Schedule.java`. It exits 1 with `Saved mission dropped obstacleMoves on reopen.`.
+- `npm test` passed 226/226. Offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests SavedMissionDetailsTest --browser --browser-spec tests/playwright/mission-flow.spec.mjs --browser-spec tests/playwright/mission-room-integration.spec.mjs` passed 6/6 Java tests and 19/19 browser checks in each Live mode. Logs are in `target/gptlive-acceptance-90420a0ce1/`.
+- Only `PROJECT.md` changed for this checkpoint. V3 is blocked on focused fix V3-F1, which is next in the queue. Rerun the reproduction and V3 checks once the fix is complete.
+
+### V3-F1 handoff (2026-12-08)
+
+- Java saved mission snapshots now preserve and validate scheduled obstacle moves. The validator matches the browser rules for eligible chair/table IDs, inside destinations, one-based action numbers, unique action/object pairs and a 32-move limit. Occupied destinations are resolved against live state at execution. Older snapshots remain readable. If a schedule was already lost, use the original room revision to save the mission again.
+- Changed `SavedMissionDetails.java`, `SavedMissionDetailsTest.java` and the scoped mission-flow Playwright test. The latter creates a scheduled move in the builder, saves and reopens the mission, verifies the move in the report and repeats it on a fresh Start.
+- The original standalone V3 reproduction now exits 0. `npm test` passed 226/226, `bash ./mvnw -o -Dtest=SavedMissionDetailsTest test` passed 8/8, and offline `npm run test:room:browser` passed 24/24. The disposable-schema runner with `--java-tests SavedMissionDetailsTest --browser --browser-spec tests/playwright/mission-flow.spec.mjs --browser-spec tests/playwright/mission-room-integration.spec.mjs` passed 19/19 with Live enabled and 19/19 with Live disabled. Logs are in `target/gptlive-acceptance-2b2d9103a2/`.
+- Claim closed. V3 is ready to rerun.
+
+### V3 rerun (2026-12-08)
+
+- The original scoped schedule reproduction now exits 0. The real browser workflow retained the schedule after save and reopen, applied it at action 2, and repeated it on a fresh Start. A separate controlled collision sequence reproduced the same 10 events, initial geometry and final layout across two starts.
+- `npm test` passed 226/226. `env -u PLAYWRIGHT_CHROMIUM_CHANNEL PROMETHEUS_SKIP_WEBSERVER=true PROMETHEUS_BASE_URL=http://127.0.0.1:49193 npm run test:room:browser -- --output /tmp/prometheus-v3-rerun-room-browser` passed 24/24.
+- The disposable-schema runner `python3 tests/gptlive/run_acceptance.py --java-tests SavedMissionDetailsTest --browser --browser-spec tests/playwright/mission-flow.spec.mjs --browser-spec tests/playwright/mission-room-integration.spec.mjs` passed 8/8 Java tests and 19/19 browser checks in each Live mode. It covered randomized and fixed obstacles, scheduled and robot moves, contested destinations, heavy outcomes, detour decisions, bounded blockage and reset. Logs are in `target/gptlive-acceptance-dc65038931/`. The runner removed its disposable schema and account.
+- Only `PROJECT.md` changed for the rerun. Claim closed. Next ready task is 9A.
+
+### 9A audit and handoff (2026-12-08)
+
+The guided wizard and scoped text entry converge on the same evaluated mission record. They use different write paths. The guided form sends `{expectedRevision, fields, platformEvidence, robot, savedMission}` to `PUT /demo/agents/{id}/mission-configuration`. `MissionReviewController` delegates to `MissionReviewService.configure`, which checks access scope, agent type, expected revision, field lengths, declarations and the optional saved room. It advances the revision, evaluates with approval cleared and commits the draft and saved room snapshot. The supplied robot must match the embodiment derived by the backend. This write does not invoke extraction.
+
+| Step | Wizard field | Effect on mission, feedback and execution |
+|---|---|---|
+| 1 | `missionType` | Required enum. Selects the declared task and contributes to backend sensing metadata. The room player requires `fire_hotspot_inspection`. The full wizard also offers person search and rubble assessment. |
+| 2 | `objective` | Required description. For fire inspection, the wizard offers printed indicator and thermal inspection. The exact printed-indicator objective changes required sensing and is needed for the room player. Thermal inspection remains unsupported in it. |
+| 3 | `location` | Required context and review label. In the room player it neither selects a layout nor changes movement. The separate scripted demo requires the exact location R-204. |
+| 4 | `environment` | Required enum. Selects ground robot for indoor flat, dog robot for indoor rubble and drone for outdoor open. Selects the checks in steps 14 and 15. The wizard clears old evidence and resets safety on a terrain change. The room player requires indoor flat. |
+| 5 | `robot` | Request-level consistency check. The UI constrains the choice based on terrain, and Java rejects mismatches. The persisted embodiment is derived from terrain and does not configure a second simulator platform. |
+| 6 | `priority` | Required enum, low through critical. Stores and presents urgency. The room planner has no priority-based timing or route logic. |
+| 7 | `searchBoundary` | Required context, shown in the task projection. The bound room geometry sets traversable tiles. The scripted R-204 demo additionally requires the exact boundary R-204 interior only. |
+| 8 | `risks` | Required hazard context for review. Free-text risks neither create simulated obstacles nor implement safety checks in the guided write. The extraction prompt can mark explicitly unsafe input as unsafe. |
+| 9 | `operatingConditions` | Required review text, also projected into constraints. Its prose does not configure smoke, stop logic or planner behavior. |
+| 10 | `safetyAssessment` | Unknown requires clarification. Unsafe blocks review and room execution. Safe still requires satisfied declarations and other required fields. It grants no supervisor approval. |
+| 11 | `communications` | Common declaration on all three terrains. Confirmed satisfies the check, unknown or missing leaves it unresolved, and failed blocks. It does not simulate a link or a loss-of-link signal. |
+| 12 | `safeStandoff` | Same declaration rules. It does not configure a geometric exclusion zone in the room. |
+| 13 | `platformSuitability` | Same declaration rules. It does not change the derived embodiment, which comes from step 4. |
+| 14 | Flat `accessClearance`, rubble `structuralClearance`, outdoor `flightClearance` | The terrain-specific declaration gates readiness and review. It neither grants real clearance nor changes tile occupancy. |
+| 15 | Flat/rubble `terrainSuitability`, outdoor `weatherEnvelope` | The terrain-specific declaration gates readiness and review. It neither changes room geometry nor simulates weather. |
+
+`PlatformSafety.evaluate` normalizes declarations and records missing or failed items in the evaluated record. `DisasterMission.evaluate` computes the missing-fields list, question, phase, sensing and behavior metadata, and approval state. An authenticated supervisor action uses the current revision, review version and safety reference through the review endpoint. In the browser, `taskSpecification` projects task type, objective, terrain, missing fields and blocked safety into simulator readiness. The compact wizard only offers the supported type, objective and terrain. The separate saved-room picker binds geometry and the structured first/all, photo/observation, door-policy and step-limit options. The browser player requires a reviewable current saved snapshot and a separate Start. The legacy scripted R-204 path also requires supervisor approval and satisfied declarations.
+
+The existing free-text entry uses the scoped `POST /demo/agents/{id}/acknowledge` endpoint with an `obs.user_utterance` event. The disaster agent routes it to `DisasterMissionAction`. The action handles legacy commands separately and gives `PromptPolicy.extract` the latest utterance and the previous persisted draft embedded in the prompt. It does not receive the selected room as extraction context. The prompt requests the nine mission fields and declarations, preserves established facts, and requires specific evidence for confirmations. The evaluator rejects implied approval and invalidates stale safety when relevant facts or declarations change. On extraction error or a non-object response, the current action writes an incomplete revision. Draft retention on failure is future work in 9C-1. `DisasterMissionPolicy` emits the evaluated record as a speech-only behavior payload and performs no second inference.
+
+`AgentApplicationService` supplies the injected `LanguageModelGateway` through `PolicyRuntime`. `PromptPolicy` assembles a condensed extraction prompt and calls `extract`. Production `OpenAILanguageModelGateway` dispatches the `EXTRACTION` purpose and parses JSON. `InferenceRouting` resolves model, URL, effort, timeout and token limit using per-purpose overrides and the base `openai.*` properties. `OpenAIProperties` binds Spring configuration, including classpath `openai.properties`, the profile-specific source when present, and environment overrides. `openai.openaivsazureopenai` controls OpenAI bearer authentication with a request model or Azure API-key authentication with the model selected through the deployment URL. An Azure per-purpose model override requires its matching URL. No production provider, live model or credential value was assumed or checked.
+
+- Verified with `npm test` (226/226) and the disposable-schema runner's `--java-tests DisasterMissionScopedIntegrationTest,DisasterMissionConfigurationUnitTest,MissionReviewIntegrationTest,OpenAILanguageModelGatewayHttpUnitTest` (16/16). The scoped test uses a fixture gateway, and the HTTP test uses a loopback provider stub. The Java command used the local Mockito agent via `JDK_JAVA_OPTIONS`. Logs are in `target/gptlive-acceptance-3e64c88549/`.
+- Only `PROJECT.md` changed. Claim closed. Next ready task is 10A-1, which unblocks 9B.
+
+### 10A-1 handoff (2026-12-08)
+
+- Added optional version-1 `savedMission.intent` with room ID and revision, objective, target, three low/balanced/high preferences and explicit avoid-closed and skip-locked constraints. The scoped PUT validates the binding and checks the intent against the mission and door policy. It returns HTTP 422 with field/code issues for missing or conflicting intent, and the previous revision remains intact. The browser task projection exposes the validated intent for future chat and simulator work.
+- Older records remain readable without an intent. A compatible legacy edit preserves an existing intent. Changing the room snapshot, supported objective or door policy through the legacy form discards incompatible intent. First/all, evidence, doors and step limit continue to use the existing simulation options. The new preferences and skip-locked constraint are stored for milestone 11.
+- Changed `SavedMissionDetails.java`, the scoped review controller/service, the JS task projection and its callers, the simulator guide, and focused JS and Java integration tests.
+- `npm test` passed 227/227. The disposable-schema runner with `--java-tests SavedMissionDetailsTest,DisasterMissionScopedIntegrationTest,MissionReviewIntegrationTest --browser --browser-spec tests/playwright/mission-flow.spec.mjs` passed 15/15 Java tests and 16/16 browser checks in each Live mode. Logs are in `target/gptlive-acceptance-ac7e4af8f0/`.
+- Claim closed. Next ready task is 9B.
+
+### 9B handoff (2026-12-08)
+
+- Start a mission opens a saved-room picker and a plain-language chat draft. Each turn shows the selected room and revision. The Developer Cockpit retains the guided setup.
+- Existing saved missions reopen from their stored room snapshots, including records without structured intent or explicit simulation controls. Their simulation still opens in a separate tab.
+- Chat turns live in the current tab. Gateway submission and inference are the next task, 9C-1. Validation and review feedback follow in 9C-2.
+- `npm test` passed 227/227. `npm run test:room:browser` passed 24/24. The scoped Playwright run passed the 18 remaining mission checks with Live enabled, and the corrected chat and saved-mission regression passed with Live enabled and disabled. Logs are in `target/gptlive-acceptance-8cc059cb24/` and `target/gptlive-acceptance-64a416d866/`.
+
+### 9C-1 handoff (2026-12-08)
+
+- Scoped `POST /demo/agents/{id}/mission-chat` uses the existing extraction gateway and sends the latest operator text, validated room summary and previous browser draft. Allowed field updates merge into the draft. Failed extraction leaves the last successful draft and the unsent input available for retry. Drafts live in the current tab and are bound to the selected room snapshot.
+- The browser fixture verifies inference from the room, retaining the first answer when a follow-up adds photo evidence, retry after invalid extraction, scope rejection and saved-mission compatibility. `npm test` passed 227/227. The isolated acceptance run passed 7/7 Java tests and 16/16 Chromium checks in each Live mode with the fixture gateway. Logs are in `target/gptlive-acceptance-aea5a559c3/`.
+- Claim closed. Next ready task is 9C-2 for validation and turn feedback.
+
+### 9C-2 handoff (2026-12-08)
+
+- Mission chat validates the extracted intent and effective options against the existing saved-mission contract. Missing, ambiguous and conflicting fields produce a focused question. Unsupported actions produce a capability explanation and a supported example. Follow-up extraction receives the previous clarification question alongside the draft.
+- A complete turn returns the validated review payload with its room snapshot, intent and effective simulation settings. The browser shows it in Review mission. Saving the reviewed draft and wiring it through to the player are next in 10B.
+- `npm test` passed 227/227. The isolated fixture run passed 15/15 Java tests and 16/16 Chromium checks in each Live mode, including omission, ambiguity, door conflict, unsupported action, extraction failure and successful review. Logs are in `target/gptlive-acceptance-ef350a24e1/`.
+
+### 10B handoff (2026-12-08)
+
+- The chat review saves its validated room snapshot, intent and effective options through a scoped write guarded by the reviewed mission revision. The record is for browser simulation and carries no supervisor approval. Editing reopens the saved intent and settings.
+- The player displays the saved room revision and rechecks the chat-backed record on Start. Saving and opening the player leave it idle. The run export includes the same intent, room revision and effective options reviewed in chat.
+- `npm test` passed 227/227. The isolated run passed 19/19 Java tests and the other 18 mission/browser checks with Live enabled. Its first chat run used a compiled copy of the UI from before the edit-draft restoration. The rebuilt focused end-to-end test passed with Live enabled and disabled, including wrong access, mismatched room revision, stale revision, reopen and explicit Start. Logs are in `target/gptlive-acceptance-dbb5f8da3f/` and `target/gptlive-acceptance-50a9f3ce28/`.
+- Claim closed. Next ready task is 11A for skip-locked planner behavior.
+
+### 11A handoff (2026-12-08)
+
+- The planner excludes observed closed locks and door-tool routes when the saved intent enables skip-locked. The executor blocks direct requests against those locks and door-tool pickup. Unlocked doors still follow the configured door policy.
+- Blockage and partial coverage messages identify the skip-locked policy. Exported runs record the IDs of skipped doors. Paired runs exercise the same layouts with the constraint on and off, including successful tool use when enabled.
+- `npm test` passed 229/229. The isolated Chromium mission-flow suite passed 18/18 with Live enabled and 18/18 with Live disabled. Logs are in `target/gptlive-acceptance-2fadd76f3c/`.
+- Claim closed. Next ready task is 11B for speed and thoroughness.
+
+### 11B handoff (2026-12-08)
+
+- Speed sets movement and turn duration to 2, 1 or 0.5 simulated seconds. Route estimates use the same movement costs. The player and export show cumulative simulated seconds; playback cadence stays fixed.
+- Thoroughness controls smoke scans. Low uses a shorter scan during exploration. High finishes a full local scan before pursuing a sighting. An all-findings search with unchecked headings reports incomplete coverage. The export includes visited cells, observed cells and scanned headings.
+- The paired browser case uses one layout while varying only speed and thoroughness. It verifies time differences, fewer observed cells and one fewer finding at low thoroughness, observation-only evidence, and skip-locked enforcement. `npm test` passed 229/229. The full Chromium mission-flow suite passed 19/19 in each Live mode, and the final strengthened paired case passed in both modes. Logs are in `target/gptlive-acceptance-ed96baa609/` and `target/gptlive-acceptance-e95981c7b4/`.
+- Claim closed. Next ready task is 11C for carefulness.
+
+### 11C handoff (2026-12-08)
+
+- The planner adjusts estimated penalties for uncertain lock attempts and light and heavy relocations using saved carefulness. Balanced preserves the prior routing costs. The timeline and run export record carefulness and candidate penalties. Action duration and damage rules are independent of these estimates.
+- Paired runs on one layout choose the bin relocation at low carefulness and a detour at high carefulness. The detour visits more cells and takes longer. Both runs capture the same evidence and skip the locked door. A unit case verifies lock penalties for all three levels and fixed tool-opening duration.
+- `npm test` passed 230/230. The final Chromium mission-flow suite passed 20/20 with Live enabled and 20/20 with Live disabled. Logs are in `target/gptlive-acceptance-f91a2b2619/`.
+- Claim closed. Next ready task is V4 for end-to-end verification.
+
+### V4 verification (2026-12-08)
+
+- The disposable-schema runner passed 19/19 Java tests (`SavedMissionDetailsTest`, `DisasterMissionScopedIntegrationTest`, `MissionReviewIntegrationTest`, `MissionExecutionIntegrationTest`) and 51/51 Chromium checks in each Live mode with fixture providers. The five browser specs were `mission-flow`, `mission-flow-resilience`, `mission-room-integration`, `room-library`, and `room-workspace`.
+- The scoped journey selected and reviewed room revision 1, resolved missing and ambiguous input and a door-policy conflict, showed a supported alternative after an unsupported action, and retained the draft after extraction failure. Reopened configuration and player export matched the reviewed room, intent and options. Wrong access, mismatched room binding and stale revisions were rejected. The player remained idle until explicit Start. Legacy room snapshots and browser recovery also passed.
+- Paired runs asserted identical initial layouts and produced the same metrics in both Live modes. Skip-locked reached the target with a detour and reported `DOOR_POLICY` with zero findings where the lock was the only exit. Enabling tools in that room produced one photo. At high thoroughness, high speed took 88.5 simulated seconds versus 345 at low speed, with two observations in both runs. At high speed, low thoroughness observed 20 cells and found one indicator, while high thoroughness observed 36 and found two. High carefulness detoured in 17 seconds and visited nine cells. Low carefulness relocated the bin in a run of eight seconds and visited five cells. Both exported the same photo and skipped the locked door.
+- Retained the reviewed JSON and exported runs under `target/gptlive-acceptance-22d8be09ed/browser-true/` and `browser-false/`. Logs are in the same acceptance directory. Claim closed. V5 is the final task.
+
+### V5 acceptance (2026-12-09)
+
+- `npm test` passed 230/230 with zero skips. Output is in `target/v5-npm-tests.log`.
+- Ran `python3 tests/gptlive/run_acceptance.py --java-tests all --browser --browser-spec tests/playwright` with local MySQL on port 33306, PyMySQL on `PYTHONPATH`, and `PLAYWRIGHT_CHROMIUM_CHANNEL` unset for dedicated headless Chromium. The first Java run hit Byte Buddy class-version errors on Java 25 (`target/gptlive-acceptance-b3e6f784fc/java.log`). The retry used the local Mockito Java agent and `-Dnet.bytebuddy.experimental=true` in `JDK_JAVA_OPTIONS`. All 707 Java tests passed with zero skips. The successful Java log is in `target/gptlive-acceptance-455cf8d163/` and XML results are in `target/surefire-reports/`.
+- The first complete Live-enabled browser pass exposed a room test whose assertion required a door opening while the layout allowed a detour. The fixture now makes the door the only exit. The focused test passed in both modes (`target/gptlive-acceptance-8021c26adc/`). The full Chromium rerun uses `--java-tests none --browser --browser-spec tests/playwright`. Logs and artifacts are in `target/gptlive-acceptance-6489d0af1e/`.
+- The final browser run passed 149 with one expected skip with Live enabled and 145 with five expected skips with Live disabled. Both modes skip the opt-in password-disabled integration case. The disabled mode additionally skips the classroom smoke case and three Live-enabled smoke cases. The separate PHP participant suite is outside the main Playwright config. The runner removed its disposable app and MySQL schema and account.
+- The browser sweeps passed legacy reopen, seeded doors, indicator and obstacle resolution, feedback and replanning, scoped chat, explicit Start and paired preferences. Each mode retained one reviewed mission JSON and ten simulator exports under its `browser-true/` or `browser-false/` artifact directory. The ten paired export summaries matched across modes. These runs used fixture providers and simulated media and execution. The active queue is complete.
+
+<!-- END ACTIVE IMPLEMENTATION QUEUE -->
+
 ## Current implementation status
 
 VT-14 is complete (2026-11-13): room scenarios can schedule chair/table moves

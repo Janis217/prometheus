@@ -1,11 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { taskSpecification, taskSpecificationText } from '../../../src/main/resources/public/valerian/task-specification.js';
+import { taskSpecification, taskSpecificationText, validateMissionIntent } from '../../../src/main/resources/public/valerian/task-specification.js';
+import { createRoom } from '../../../src/main/resources/public/valerian/room-world.js';
+import { scenarioDocument } from '../../../src/main/resources/public/valerian/room-artifacts.js';
 
 const mission = {missionType:'fire_hotspot_inspection', objective:'Find printed fire indicator',
   environment:'indoor_flat', revision:3, location:'R-204', searchBoundary:'R-204 interior only',
   missingInformation:[], constraints:['Stop on lost link'], operatingConditions:'No actual fire',
   approvalState:'supervisor_approved', ready:true};
+
+test('structured intent binds the saved room and preserves explicit preferences and constraints',()=>{
+  const savedRoom={id:'00000000-0000-0000-0000-000000000001',revision:4,name:'Room A',configuration:JSON.stringify(scenarioDocument(createRoom()))};
+  const intent={version:1,roomId:savedRoom.id,roomRevision:4,objective:mission.objective,target:'printed_fire_indicator',
+    preferences:{speed:'high',thoroughness:'balanced',carefulness:'low'},
+    hardConstraints:{avoidClosedDoors:true,skipLockedDoors:true}};
+  const spec=taskSpecification(mission,{savedRoom,intent});
+  assert.deepEqual(spec.intent,intent);
+  assert.equal(spec.simulationOptions.doors,'avoid_closed');
+  assert.equal(spec.specificationStatus,'reviewable');
+  assert.equal(spec.execution.started,false);
+  assert.equal(Object.hasOwn(taskSpecification(mission,{savedRoom}),'intent'),false);
+  assert.deepEqual(validateMissionIntent({...intent,roomRevision:5,target:null},{savedRoom,options:{doors:'open_unlocked'}}),[
+    {field:'roomRevision',code:'room_mismatch'},{field:'target',code:'missing'},
+    {field:'hardConstraints.avoidClosedDoors',code:'door_policy_conflict'},
+  ]);
+  assert.equal(taskSpecification(mission,{savedRoom,intent:{...intent,version:1.5}}).specificationStatus,'needs_clarification');
+});
 
 test('complete task remains a revision-bound specification, without invented room or execution authority', () => {
   const original = structuredClone(mission);

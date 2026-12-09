@@ -1,6 +1,7 @@
 import {listLibraryRooms,loadLibraryRoom} from './room-library.js';
 import {parseScenario,scenarioDocument} from './room-artifacts.js';
 import {inside,simulationOptions} from './room-simulation.js';
+import {fireCandidateAt} from './room-world.js';
 
 export function savedRoomSelection(storage,id,revision){
   const saved=loadLibraryRoom(storage,id,revision);
@@ -22,14 +23,18 @@ export function renderRoomPreview(root,selected){
   title.textContent=`${selected.name} · room revision ${selected.revision} · ${room.shape.replaceAll('_',' ')} · smoke ${room.smoke?'on':'off'} · robot facing ${['north','east','south','west'][room.robot.heading]}`;
   const grid=document.createElement('div');grid.setAttribute('aria-label','Selected room preview');
   grid.style.cssText=`display:grid;grid-template-columns:repeat(${room.width},minmax(0,1fr));gap:3px;max-width:24rem;margin-bottom:1rem`;
-  const symbols={door:'D',window:'W',picture:'P',fire_picture:'F',chair:'C',table:'T'};
+  const symbols={door:'D',window:'W',picture:'P',fire_picture:'F',chair:'C',table:'T',bin:'B',cabinet:'▣',wall:'■',random_obstacle:'?'};
   for(let y=0;y<room.height;y++)for(let x=0;x<room.width;x++){
     const cell=document.createElement('span');
     const object=room.objects.find(o=>o.x===x&&o.y===y),robot=room.robot.x===x&&room.robot.y===y;
+    const candidate=!object&&fireCandidateAt(room,x,y);
     cell.style.cssText='aspect-ratio:1;display:grid;place-items:center;border:1px solid #9aadb8;border-radius:3px;background:#edf4fa;color:#192c36';
     cell.style.visibility=inside(room,x,y)?'visible':'hidden';
-    cell.textContent=robot?['\u2191','\u2192','\u2193','\u2190'][room.robot.heading]:symbols[object?.type]??'';
-    cell.title=`${x}, ${y}: ${robot?'robot':object?.type??'empty'}${object?.type==='door'?`, ${object.locked?'locked':'unlocked'}, ${object.open?'open':'closed'}`:''}`;
+    cell.textContent=robot?['\u2191','\u2192','\u2193','\u2190'][room.robot.heading]:symbols[object?.type]??(candidate?'F?':'');
+    const doorState=object?.type!=='door'?'':object.randomizeOnStart?', random at run start'
+      :`, ${object.locked?'locked':'unlocked'}, ${object.open?'open':'closed'}`;
+    const randomTile=object?.type==='random_obstacle'?`random obstacle tile, possible outcomes ${object.outcomes.join(', ')}`:null;
+    cell.title=`${x}, ${y}: ${robot?'robot':randomTile??object?.type??(candidate?'fire picture candidate':'empty')}${doorState}`;
     grid.append(cell);
   }
   root.append(title,grid);

@@ -5,7 +5,7 @@ import {scenarioDocument,parseScenario,runDocument} from '../../../src/main/reso
 import {formatActionEvent} from '../../../src/main/resources/public/valerian/simulation-actions.js';
 const spec={task:'inspect_room_for_printed_fire_indicator',specificationStatus:'reviewable',missionRevision:1};
 function scenario(){
-  const room=createRoom();place(room,'chair',3,3);place(room,'fire_picture',5,0);
+  const room=createRoom();place(room,'chair',3,3);place(room,'fire_picture',5,0);place(room,'picture',1,1);
   room.obstacleMoves=[{action:1,objectId:'object-1',x:1,y:0}];return room;
 }
 test('saved obstacle schedule blocks a planned move, replans, repeats and exports without changing the saved room',()=>{

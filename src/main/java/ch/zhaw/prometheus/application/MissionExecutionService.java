@@ -34,10 +34,11 @@ public class MissionExecutionService {
         return turn(id, code, policy -> {
             var reviewer = reviews.authenticate(id, code, token);
             var review = reviews.read(id, code);
-            if (input.revision() != JsonParser.parseString(review.mission()).getAsJsonObject().get("revision").getAsInt()
+            var mission = JsonParser.parseString(review.mission()).getAsJsonObject();
+            if (input.revision() != mission.get("revision").getAsInt() || mission.has("simulationOnly")
                     || input.reviewVersion() != review.reviewVersion() || !input.safetyReference().equals(review.safetyReference())
                     || policy.storage().containsKey(DisasterMissionSimulation.KEY)) throw new IllegalArgumentException("Stale or rehearsal-only mission");
-            return FireMissionExecution.start(policy.storage(), JsonParser.parseString(review.mission()).getAsJsonObject(),
+            return FireMissionExecution.start(policy.storage(), mission,
                     review.reviewVersion(), review.safetyReference(), input.requestId(), input.variant(), reviewer.id().toString(), System.currentTimeMillis());
         });
     }

@@ -1,8 +1,35 @@
-import {headings,visibleCells,obstacleMoves} from './room-world.js';
+import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js';
 export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js';
-import {createActionRequest} from './simulation-actions.js';
+import {createActionRequest,doorToolKitId} from './simulation-actions.js';
 import {executeSimulationAction} from './simulation-action-executor.js';
 const key=(x,y)=>`${x},${y}`;
+const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
+// Movement and rotation scale with speed. Door and manipulation costs are fixed.
+const movementSeconds={low:2,balanced:1,high:0.5};
+const doorAttemptTime=3;
+const toolPickupTime=1;
+// Penalties represent uncertainty and risk in route comparisons, not elapsed time.
+const riskPenalties={
+  low:{lock:2,lightRelocation:0,heavyRelocation:1},
+  balanced:{lock:4,lightRelocation:0,heavyRelocation:4},
+  high:{lock:8,lightRelocation:4,heavyRelocation:8},
+};
+const unknownRouteTime=8;
+const routeTieWindow=1;
+const stepKey=step=>step?`${step.heading??''}:${step.action??''}:${step.targetId??''}${step.destination?`:${key(step.destination.x,step.destination.y)}`:''}`:'';
+function resolveFirePictures(room,random){
+  for(const picture of room.objects){
+    if(picture.type!=='fire_picture'||!picture.candidatePositions)continue;
+    const eligible=picture.candidatePositions.filter(({x,y})=>inside(room,x,y)
+      && (room.robot.x!==x||room.robot.y!==y)
+      && !room.objects.some(other=>other!==picture&&other.x===x&&other.y===y));
+    if(!eligible.length)throw new Error('A fire picture has no eligible candidate position.');
+    const {x,y}=eligible[Math.floor(random()*eligible.length)];
+    picture.x=x;
+    picture.y=y;
+    delete picture.candidatePositions;
+  }
+}
 export const defaultSimulationOptions = Object.freeze({version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:512});
 export function simulationOptions(input){
   if(input==null)return {...defaultSimulationOptions};
@@ -11,21 +38,43 @@ export function simulationOptions(input){
     throw new Error('Choose valid simulation controls: first/all, photo/observation, door policy and a whole-number step limit from 1 to 512.');
   return {version:1,searchGoal:input.searchGoal,evidence:input.evidence,doors:input.doors,stepLimit:input.stepLimit};
 }
-export function startSimulation(room, specification, {beforeAction=null}={}) {
+export function startSimulation(room, specification, {beforeAction=null,random=Math.random}={}) {
   if(beforeAction!==null&&typeof beforeAction!=='function')throw new Error('Simulation beforeAction must be a function.');
   if (!specification || specification.task !== 'inspect_room_for_printed_fire_indicator'
     || specification.specificationStatus !== 'reviewable') throw new Error('Complete and review a supported task first.');
   const bound = structuredClone(specification);
   const moves=obstacleMoves(room);
   room=structuredClone(room);
+  for(const door of room.objects){
+    if(door.type!=='door'||!door.randomizeOnStart)continue;
+    const state=Math.floor(random()*3);
+    door.open=state===0;
+    door.locked=state===2;
+    if(door.locked)door.toolsCanOpen=true;
+    else delete door.toolsCanOpen;
+    delete door.randomizeOnStart;
+  }
+  room.objects=room.objects.flatMap(object=>{
+    if(object.type!=='random_obstacle')return [object];
+    const outcomes=validateObstacleOutcomes(object.outcomes);
+    const type=outcomes[Math.floor(random()*outcomes.length)];
+    return type==='empty'?[]:[{id:object.id,type,x:object.x,y:object.y}];
+  });
+  resolveFirePictures(room,random);
   if(moves.length)room.obstacleMoves=moves;
   bound.simulationOptions=simulationOptions(specification.simulationOptions);
+  const preferences=bound.intent?.preferences;
   bound.room = {...bound.room,configuration:structuredClone(room),binding:'browser_local_snapshot'};
   bound.execution = {mode:'simulation_only',started:true,roomSimulatorReady:true};
   return {room:structuredClone(room), missionRevision:specification.missionRevision,
     roomRevision:room.revision, simulation:true, phase:'running', events:[], known:[], visited:[], photographed:[],
-    observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], avoidedDoors:[], scanned:{}, autonomousSteps:0,
-    specification:bound, currentAction:'hold', sequence:0};
+    inventory:{doorTools:false},
+    damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,
+    observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], resistantDoors:[], avoidedDoors:[], skippedLockedDoors:[], scanned:{}, autonomousSteps:0,
+    specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
+    movementTime:movementSeconds[preferences?.speed]??movementSeconds.balanced,
+    thoroughness:preferences?.thoroughness??'balanced',carefulness:preferences?.carefulness??'balanced',
+    scanCoverageLimited:false,elapsedSeconds:0};
 }
 function observe(run) {
   const visible = visibleCells(run.room);
@@ -34,29 +83,200 @@ function observe(run) {
   if (!run.visited.includes(here)) run.visited.push(here);
   run.scanned[here] ||= [];
   if(!run.scanned[here].includes(run.room.robot.heading))run.scanned[here].push(run.room.robot.heading);
-  const objects=run.room.objects.filter(o => visible.has(key(o.x,o.y))).map(o => ({...o}));
+  const objects=perceivedObjects(run.room,visible);
   // Forget stale positions once the robot observes that cell empty or the object elsewhere.
   run.observedObjects=run.observedObjects.filter(object=>!visible.has(key(object.x,object.y))&&!objects.some(current=>current.id===object.id));
   run.observedObjects.push(...objects);
+  run.failedRelocations=run.failedRelocations.filter(failure=>{
+    const target=objects.find(object=>object.id===failure.objectId);
+    if(target?!sameTile(target,failure.from):visible.has(key(failure.from.x,failure.from.y)))return false;
+    if(!visible.has(key(failure.destination.x,failure.destination.y)))return true;
+    const occupied=objects.some(object=>sameTile(object,failure.destination))||sameTile(run.room.robot,failure.destination);
+    if(failure.code==='DESTINATION_OCCUPIED'&&occupied)failure.observedOccupied=true;
+    return !failure.observedOccupied||occupied;
+  });
   return {visible:[...visible],objects};
 }
-export function executeAction(run,call) {
+export function executeAction(run,call,decision) {
   if(run.phase!=='running')throw new Error('This simulation has finished. Start a new run.');
   const request=structuredClone(call),perception=observe(run),response=executeSimulationAction(run,request);
   if(response.status==='failed'&&!response.retryable)run.phase='failed';
   response.phaseAfter=run.phase;
   run.currentAction=request.function;
+  const durationSeconds={move:run.movementTime,turn:run.movementTime,open_door:doorAttemptTime,
+    use_door_tools:doorAttemptTime,pick_up:toolPickupTime,relocate_obstacle:response.data.elapsedSeconds??0,
+    observe:0,stop:0}[request.function]??1;
+  run.elapsedSeconds+=durationSeconds;
   const event={sequence:++run.sequence,trigger:request.trigger,perception,action:request.function,
     targetId:request.parameters.doorId||request.parameters.targetId||request.parameters.objectId||null,
     success:response.status==='succeeded',reason:response.message,result:structuredClone(response.data),
-    call:request,response,pose:{...run.room.robot},simulation:true,
+    call:request,response,pose:{...run.room.robot},simulation:true,durationSeconds,elapsedSeconds:run.elapsedSeconds,
+    ...(decision?{decision:structuredClone(decision)}:{}),
     ...(run.lastWorldChanges?.length?{worldChanges:structuredClone(run.lastWorldChanges)}:{})};
+  if(request.function==='relocate_obstacle'){
+    const {objectId,position:from,destination}=request.parameters;
+    run.failedRelocations=run.failedRelocations.filter(failure=>failure.objectId!==objectId
+      ||(!event.success&&(!sameTile(failure.from,from)||!sameTile(failure.destination,destination))));
+    if(response.status==='blocked'&&response.code!=='OUT_OF_REACH'
+      &&from&&destination&&inside(run.room,from.x,from.y)&&inside(run.room,destination.x,destination.y))
+      run.failedRelocations.push({objectId,from,destination,code:response.code,observedOccupied:false});
+  }
   event.perceptionAfter=observe(run);run.events.push(event);return event;
 }
 export function act(run,action,targetId,trigger='operator',context={}) {
   if(run.phase!=='running')throw new Error('This simulation has finished. Start a new run.');
   observe(run);
-  return executeAction(run,createActionRequest(run,action,targetId,trigger,context));
+  return executeAction(run,createActionRequest(run,action,targetId,trigger,context),context.decision);
+}
+export function relocationDestinations(run,targetId,intendedRoute=[]){
+  const robot=run.room.robot;
+  const target=run.observedObjects.find(object=>object.id===targetId);
+  if(!isRelocatableObstacle(target)||run.immovableObstacles.includes(targetId)
+    ||Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)!==1
+    ||!visibleCells(run.room).has(key(target.x,target.y)))return [];
+  const known=new Set(run.known);
+  const occupied=new Set([key(robot.x,robot.y),
+    ...run.observedObjects.map(object=>key(object.x,object.y)),
+    ...intendedRoute.map(tile=>key(tile.x,tile.y))]);
+  return headings.map(([dx,dy])=>({x:target.x+dx,y:target.y+dy}))
+    .filter(tile=>inside(run.room,tile.x,tile.y)&&known.has(key(tile.x,tile.y))&&!occupied.has(key(tile.x,tile.y))
+      &&!run.failedRelocations.some(failure=>failure.objectId===targetId&&sameTile(target,failure.from)&&sameTile(tile,failure.destination)));
+}
+function relocationBlocked(run,pending){
+  const robot=run.room.robot;
+  return run.observedObjects.some(object=>isRelocatableObstacle(object)&&Math.abs(object.x-robot.x)+Math.abs(object.y-robot.y)===1
+    &&(run.immovableObstacles.includes(object.id)
+      ||run.failedRelocations.some(failure=>failure.objectId===object.id&&sameTile(object,failure.from))
+      ||(pending.length&&!relocationDestinations(run,object.id).length)));
+}
+function chooseRoute(run,routes,alternatives=routes){
+  const bestTime=Math.min(...routes.map(route=>route.time));
+  const bestWithoutRelocation=Math.min(...routes.filter(route=>route.strategy!=='relocate').map(route=>route.time));
+  const near=routes.filter(route=>route.time<=bestTime+routeTieWindow
+    &&(route.strategy!=='relocate'||route.time<bestWithoutRelocation)).sort((a,b)=>a.time-b.time);
+  const slot=key(run.room.robot.x,run.room.robot.y);
+  // Keep a viable choice through turns at the same tile. Reconsider after moving or new feedback.
+  const prior=run.routeChoice?.slot===slot?near.find(route=>stepKey(route.step)===run.routeChoice.step):undefined;
+  const choseByDraw=!prior&&near.length>1;
+  const selected=prior??near[choseByDraw?Math.floor(run.random()*near.length):0];
+  run.routeChoice=selected?{slot,step:stepKey(selected.step)}:null;
+  const last=run.events.at(-1);
+  const changes=last?.worldChanges?.filter(change=>change.status==='applied')??[];
+  const replan=last&&(last.response.status==='blocked'||changes.length)
+    ?{afterSequence:last.sequence,feedback:last.response.status==='blocked'?last.response.code:'OBSTACLE_MOVED',
+      previousStep:last.decision?.selected?.step??null}
+    :null;
+  return {step:selected?.step,decision:{
+    selected:selected??null,alternatives:alternatives.filter(route=>route!==selected).sort((a,b)=>a.time-b.time),
+    reason:!selected?'no_route':prior?'retained_choice':choseByDraw?'near_tie':'lowest_estimate',
+    carefulness:run.carefulness,replan,
+  }};
+}
+function routeOptions(run,photo,relocation){
+  const robot=run.room.robot,options=run.specification.simulationOptions;
+  const start=run.specification.room.configuration.robot;
+  const movementTime=run.movementTime, scanHeadings=run.thoroughness==='low'?2:4;
+  const uncertainLockTime=riskPenalties[run.carefulness].lock;
+  const known=new Set(run.known),visited=new Set(run.visited);
+  const objects=new Map(run.observedObjects.map(object=>[key(object.x,object.y),object]));
+  const clearedSlot=relocation?key(relocation.object.x,relocation.object.y):null;
+  if(relocation){
+    objects.delete(clearedSlot);
+    objects.set(key(relocation.destination.x,relocation.destination.y),relocation.object);
+  }
+  const skipLocked=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
+  const toolDoors=new Set(!relocation&&!skipLocked&&options.doors==='open_unlocked'?run.observedObjects
+    .filter(door=>door.type==='door'&&door.locked&&!door.open&&run.failedDoors.includes(door.id)&&!run.resistantDoors.includes(door.id))
+    .map(door=>door.id):[]);
+  const stateKey=({x,y,heading,carrying,firstStep,cleared})=>`${key(x,y)},${heading},${carrying},${stepKey(firstStep)},${cleared}`;
+  const initial={...robot,carrying:run.inventory.doorTools,time:0,firstStep:null,cleared:!relocation};
+  const queue=[],bestTime=new Map();
+  function enqueue(next){
+    const nextKey=stateKey(next);
+    if(next.time>=(bestTime.get(nextKey)??Infinity))return;
+    bestTime.set(nextKey,next.time);
+    queue.push(next);
+  }
+  enqueue(initial);
+  const evidence=new Map(),exploration=new Map(),tools=new Map();
+  let finishTime=Infinity;
+  function remember(routes,route){
+    const id=stepKey(route.step);
+    if(route.time<(routes.get(id)?.time??Infinity))routes.set(id,route);
+  }
+  while(queue.length){
+    queue.sort((a,b)=>a.time-b.time);
+    const cell=queue.shift(),slot=key(cell.x,cell.y);
+    if(cell.time!==bestTime.get(stateKey(cell)))continue;
+    if(cell.time>finishTime)break;
+    const unexplored=!visited.has(slot)||(run.room.smoke&&(run.scanned[slot]||[]).length<scanHeadings);
+    if(cell.firstStep&&cell.cleared&&cell.carrying===initial.carrying&&slot!==key(robot.x,robot.y)){
+      // A known route to evidence takes precedence over speculative branches.
+      if(photo&&Math.abs(photo.x-cell.x)+Math.abs(photo.y-cell.y)<=1){
+        remember(evidence,{strategy:'evidence',goal:{id:photo.id,x:photo.x,y:photo.y},step:cell.firstStep,time:cell.time,uncertainty:0});
+        finishTime=Math.min(finishTime,cell.time+routeTieWindow);
+      }
+      if(unexplored){
+        remember(exploration,{strategy:'explore',goal:{x:cell.x,y:cell.y},step:cell.firstStep,
+          time:cell.time+unknownRouteTime,uncertainty:unknownRouteTime});
+        if(!photo&&!toolDoors.size)finishTime=Math.min(finishTime,cell.time+routeTieWindow);
+      }
+    }
+    if(toolDoors.size&&!cell.carrying&&cell.x===start.x&&cell.y===start.y)
+      enqueue({...cell,carrying:true,time:cell.time+toolPickupTime,
+        firstStep:cell.firstStep??{action:'pick_up',targetId:doorToolKitId}});
+    for(let heading=0;heading<headings.length;heading++){
+      const [dx,dy]=headings[heading],x=cell.x+dx,y=cell.y+dy,destination=key(x,y);
+      if(!known.has(destination))continue;
+      const obstacle=objects.get(destination);
+      const turns=(heading-cell.heading+headings.length)%headings.length;
+      let doorCost=0;
+      if(blocksMovement(obstacle)){
+        if(obstacle.type!=='door')continue;
+        if(skipLocked&&(obstacle.locked||run.failedDoors.includes(obstacle.id))){
+          if(!relocation&&!run.skippedLockedDoors.includes(obstacle.id))run.skippedLockedDoors.push(obstacle.id);
+          continue;
+        }
+        if(options.doors==='avoid_closed'){
+          if(!relocation&&!run.avoidedDoors.includes(obstacle.id))run.avoidedDoors.push(obstacle.id);
+          continue;
+        }
+        if(doorOpeningMethod(obstacle,cell)===null)continue;
+        if(run.failedDoors.includes(obstacle.id)){
+          if(cell.carrying&&toolDoors.has(obstacle.id)){
+            const time=cell.time+turns*movementTime+doorAttemptTime+uncertainLockTime;
+            remember(tools,{strategy:'tools',goal:{id:obstacle.id,x,y},time,uncertainty:uncertainLockTime,
+              step:cell.firstStep??{heading,action:'use_door_tools',targetId:obstacle.id}});
+          }
+          continue;
+        }
+        doorCost=doorAttemptTime;
+      }
+      enqueue({x,y,heading,carrying:cell.carrying,time:cell.time+(1+turns)*movementTime+doorCost,firstStep:cell.firstStep??{heading},
+        cleared:cell.cleared||destination===clearedSlot});
+    }
+  }
+  if(evidence.size)return {routes:[...evidence.values()],reachesEvidence:true};
+  const alternatives=[...exploration.values(),...tools.values()];
+  for(const route of tools.values())remember(exploration,route);
+  return {routes:[...exploration.values()],alternatives,reachesEvidence:false};
+}
+function planRoute(run,photo){
+  const baseline=routeOptions(run,photo);
+  const penalties=riskPenalties[run.carefulness];
+  const relocations=[];
+  for(const object of run.observedObjects){
+    for(const destination of relocationDestinations(run,object.id)){
+      const projected=routeOptions(run,photo,{object,destination});
+      if(baseline.reachesEvidence&&!projected.reachesEvidence)continue;
+      const route=projected.routes.reduce((best,next)=>!best||next.time<best.time?next:best,null);
+      if(!route)continue;
+      const risk=isLightObstacle(object)?penalties.lightRelocation:penalties.heavyRelocation;
+      relocations.push({...route,strategy:'relocate',time:route.time+relocationSeconds(object)+risk,risk,
+        step:{action:'relocate_obstacle',targetId:object.id,destination}});
+    }
+  }
+  return chooseRoute(run,[...baseline.routes,...relocations],[...(baseline.alternatives??baseline.routes),...relocations]);
 }
 // Search uses observed targets and known traversable cells, never a hidden target's coordinates.
 export function stepSimulation(run) {
@@ -69,43 +289,30 @@ export function stepSimulation(run) {
   if (run.confirmed.length&&options.searchGoal==='first') return act(run,'report_findings',null,'simulation_tick');
   const pending=run.observedObjects.filter(o => o.type==='fire_picture' && !run.confirmed.includes(o.id));
   const photo=pending.find(o=>perception.objects.some(seen=>seen.id===o.id)&&Math.abs(o.x-robot.x)+Math.abs(o.y-robot.y)<=1)||pending[0];
-  if (photo && perception.objects.some(o=>o.id===photo.id) && Math.abs(photo.x-robot.x)+Math.abs(photo.y-robot.y)<=1)
-    return act(run,options.evidence==='photo'?'take_photo':'record_observation',photo.id,'simulation_tick');
-  const queue=[{x:robot.x,y:robot.y,path:[]}], seen=new Set([key(robot.x,robot.y)]);
-  let route=null, explorationRoute=null;
-  while (queue.length) {
-    const cell=queue.shift();
-    const goal = photo ? Math.abs(photo.x-cell.x)+Math.abs(photo.y-cell.y)<=1
-      : !run.visited.includes(key(cell.x,cell.y)) || (run.room.smoke && (run.scanned[key(cell.x,cell.y)]||[]).length<4);
-    if(cell.path.length && !explorationRoute && (!run.visited.includes(key(cell.x,cell.y))
-      || (run.room.smoke && (run.scanned[key(cell.x,cell.y)]||[]).length<4)))explorationRoute=cell.path;
-    if (cell.path.length && goal) {route=cell.path;break;}
-    for (let h=0;h<4;h++) {
-      const [dx,dy]=headings[h], x=cell.x+dx,y=cell.y+dy,k=key(x,y);
-      const obstacle=run.observedObjects.find(o=>o.x===x&&o.y===y);
-      const traversable=!obstacle || !['table','chair','door'].includes(obstacle.type)
-        || (obstacle.type==='door' && (obstacle.open || (options.doors==='open_unlocked'&&!run.failedDoors.includes(obstacle.id))));
-      if(obstacle?.type==='door'&&!obstacle.open&&options.doors==='avoid_closed'&&!run.avoidedDoors.includes(obstacle.id))run.avoidedDoors.push(obstacle.id);
-      if (!seen.has(k) && run.known.includes(k) && traversable) {
-        seen.add(k);queue.push({x,y,path:[...cell.path,h]});
-      }
-    }
-  }
-  if(!route)route=explorationRoute;
-  // Scan all headings before leaving a smoke cell during exploration. Revisit
-  // partially scanned cells if a target approach previously interrupted that scan.
-  if(run.room.smoke && !photo && run.scanned[key(robot.x,robot.y)].length<4)
+  const scanHeadings=run.thoroughness==='low'?2:4;
+  // High thoroughness finishes a full local scan before pursuing an observed target.
+  if(run.room.smoke&&(!photo||run.thoroughness==='high')&&run.scanned[key(robot.x,robot.y)].length<scanHeadings)
     return act(run,'turn',null,'simulation_tick');
-  if (route) {
-    if(robot.heading!==route[0])return act(run,'turn',null,'simulation_tick');
+  if(photo&&Math.abs(photo.x-robot.x)+Math.abs(photo.y-robot.y)<=1){
+    if(perception.objects.some(o=>o.id===photo.id))
+      return act(run,options.evidence==='photo'?'take_photo':'record_observation',photo.id,'simulation_tick');
+    if(run.room.smoke&&run.thoroughness==='high')return act(run,'turn',null,'simulation_tick');
+  }
+  const {step,decision}=planRoute(run,photo);
+  if (step) {
+    if(step.heading!==undefined&&robot.heading!==step.heading)return act(run,'turn',null,'simulation_tick',{decision});
+    if(step.action)return act(run,step.action,step.targetId,'simulation_tick',{destination:step.destination,decision});
     const [dx,dy]=headings[robot.heading];
     const door=perception.objects.find(o=>o.type==='door'&&!o.open&&o.x===robot.x+dx&&o.y===robot.y+dy);
-    return door ? act(run,'open_door',door.id,'simulation_tick') : act(run,'move',null,'simulation_tick');
+    return door ? act(run,'open_door',door.id,'simulation_tick',{decision}) : act(run,'move',null,'simulation_tick',{decision});
   }
+  run.scanCoverageLimited=run.room.smoke&&Object.values(run.scanned).some(headings=>headings.length<4);
   if(run.confirmed.length){
     run.searchExhausted=true;
-    const partial=!!(run.failedDoors.length||run.avoidedDoors.length||pending.length);
-    return act(run,'report_findings',null,'simulation_tick',{coverage:'reachable_observed_cells',partial});
+    run.relocationBlocked=relocationBlocked(run,pending);
+    return act(run,'report_findings',null,'simulation_tick',{decision});
   }
-  return act(run,'stop',null,'simulation_tick',{reason:run.avoidedDoors.length?'door_policy':run.failedDoors.length?'locked_doors':'search_exhausted'});
+  const reason=run.skippedLockedDoors.length?'skip_locked_doors':run.avoidedDoors.length?'door_policy':run.failedDoors.length?'locked_doors'
+    :relocationBlocked(run,pending)?'relocation_blocked':run.scanCoverageLimited?'scan_coverage_limited':'search_exhausted';
+  return act(run,'stop',null,'simulation_tick',{reason,decision});
 }

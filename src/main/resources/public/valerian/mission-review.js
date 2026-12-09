@@ -1,5 +1,6 @@
 import { missionText, executionText, eventText, supportedDemo } from './mission-presentation.js';
 import { mountMissionWizard } from './mission-wizard.js';
+import { mountMissionChat } from './mission-chat.js';
 import { taskSpecification, taskSpecificationText } from './task-specification.js';
 import { renderRoomPreview } from './mission-rooms.js';
 
@@ -22,13 +23,13 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     <p class="fw-semibold mt-3">Current mission</p>
     <div data-testid="mission-readable-summary" style="white-space:pre-wrap" aria-live="polite">Connect to a mission agent to begin.</div>
     <h3 class="h6 mt-3">Task specification and capabilities</h3>
-    <p class="small">Define the task, then select a saved room when reviewing your answers. Create rooms in their separate tab.</p>
+    <p class="small">Select a saved room to bind its layout to the mission. Create rooms in their separate tab.</p>
     <div data-testid="task-specification-readable" style="white-space:pre-wrap" aria-live="polite"></div>
     <details class="my-2"><summary>Review task specification JSON</summary>
       <pre data-testid="task-specification-json" style="white-space:pre-wrap;max-height:20rem;overflow:auto"></pre>
     </details>
     <button type="button" class="btn btn-outline-ink btn-sm my-2" data-testid="mission-review-load">Load current mission</button>
-    <details><summary>Mission supervisor review</summary>
+    <details data-testid="mission-supervisor-review"><summary>Mission supervisor review</summary>
       <p class="small">Review the current mission and its operator declarations before deciding. Approval does not start execution.</p>
       <div data-testid="mission-review-credential"><label class="form-label d-block">Supervisor credential<input type="password" autocomplete="off" class="form-control" data-testid="mission-review-token"></label></div>
       <p class="small" data-testid="mission-review-password-mode" hidden>Supervisor password is disabled for testing.</p>
@@ -80,7 +81,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     root.querySelectorAll('[data-execution]').forEach(button => {button.disabled = busy || !allowed[button.dataset.execution];});
     root.querySelectorAll('[data-decision]').forEach(button => {
       const action = button.dataset.decision;
-      button.disabled = busy || !m || (action === 'approve' && (m.ready || m.phase !== 'safety_and_approval'))
+      button.disabled = busy || !m || m.simulationOnly===true || (action === 'approve' && (m.ready || m.phase !== 'safety_and_approval'))
         || (action === 'revoke' && !m.ready);
     });
     find('mission-review-load').disabled = busy;
@@ -89,13 +90,13 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('saved-missions').disabled=busy;
     find('mission-execution-variant').disabled = busy || !!execution;
     find('mission-new').disabled = busy || !snapshot || !createNew || active || phase === 'completion_handoff';
-    wizard.setBusy(busy || !snapshot || !!execution);
+    setupInput.setBusy(busy || !snapshot || !!execution);
     const saved=snapshot?.savedMission;
     find('mission-run-external').hidden=!saved;
     find('mission-edit').hidden=!separateSimulation||!saved;
     find('mission-edit').disabled=busy;
     let canRun=false;
-    try{canRun=!!saved&&saved.configuredRevision===m?.revision&&taskSpecification(m,{savedRoom:saved.room,options:saved.simulationOptions})?.specificationStatus==='reviewable';}catch{}
+    try{canRun=!!saved&&saved.configuredRevision===m?.revision&&taskSpecification(m,{savedRoom:saved.room,options:saved.simulationOptions,intent:saved.intent})?.specificationStatus==='reviewable';}catch{}
     find('mission-run-external').disabled=busy||!canRun;
   }
   function render() {
@@ -104,13 +105,15 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('mission-review-password-mode').hidden = credentialRequired();
     token.disabled = !credentialRequired();
     find('mission-agent-identity').textContent = getScope().agentId ? `Mission instance: ${getScope().agentId}` : '';
-    find('mission-readable-summary').textContent = m ? missionText(m) : 'Load the current mission to begin.';
+    find('mission-supervisor-review').hidden=m?.simulationOnly===true;
+    find('mission-readable-summary').textContent = m?.simulationOnly===true
+      ? `${m.objective} · Browser simulation · Revision ${m.revision}` : m ? missionText(m) : 'Load the current mission to begin.';
     const saved=snapshot?.savedMission;
     find('saved-mission-summary').textContent=saved?`Saved mission: ${saved.name} · task revision ${m.revision} · room ${saved.room.name}, revision ${saved.room.revision}${saved.configuredRevision!==m.revision?' · task changed since this room was selected; review and save the task again.':''}`:'';
     let specification;
     try{
       renderRoomPreview(find('saved-mission-room-preview'),saved?.room);
-      specification=taskSpecification(m,{savedRoom:saved?.room,options:saved?.simulationOptions});
+      specification=taskSpecification(m,{savedRoom:saved?.room,options:saved?.simulationOptions,intent:saved?.intent});
     }catch(error){
       find('saved-mission-room-preview').textContent=`Saved mission data unavailable: ${error.message} Reopen the task and review its room and simulation instructions.`;
       specification=taskSpecification(m);
@@ -155,22 +158,26 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     if (changed) { token.value = ''; status.textContent = 'Mission updated. Review the current revision before deciding.'; }
     render();
   }
-  const wizard = mountMissionWizard(find('mission-guided-input'), {compact:separateSimulation,getMission: mission,getSavedMission:()=>snapshot?.savedMission, save: async body => {
-    let simulationTab=null;
-    if(separateSimulation){
-      if(!body.savedMission)throw new Error('Name the mission and select a saved room.');
-      const spec=taskSpecification({...body.fields,missingInformation:[],approvalState:body.fields.safetyAssessment==='safe'?'not_requested':'blocked'}, {savedRoom:body.savedMission.room,options:body.savedMission.simulationOptions});
-      if(spec.specificationStatus!=='reviewable')throw new Error('Choose printed fire-indicator inspection on flat indoor terrain and resolve the safety checks.');
-      simulationTab=window.open('about:blank','_blank');
-      if(!simulationTab)throw new Error('Allow a new tab for this application, then click Run simulation again.');
-      simulationTab.opener=null;
-    }
+  const inputRoot=find('mission-guided-input');
+  const setupInput=separateSimulation?mountMissionChat(inputRoot,{getSavedMission:()=>snapshot?.savedMission,
+    save:body=>saveConfiguration(body,'/mission-chat/review'),
+    submit:async body=>{
+      const response=await request('/mission-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(!response.ok)throw new Error('Could not update the draft. Your message is ready to retry.');
+      return response.json();
+    }})
+    :mountMissionWizard(inputRoot,{getMission:mission,getSavedMission:()=>snapshot?.savedMission,save:saveConfiguration});
+  async function saveConfiguration(body,path='/mission-configuration'){
     const scope = current(), generation = ++version; busy = true; controls();
     try {
-      const response = await request('/mission-configuration', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      const response = await request(path, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
       if (generation !== version || scope.key !== current().key) throw new Error('Connection changed. Open the form for the current mission.');
       if (!response.ok) {
-        if (response.status === 409) { await load(); throw new Error('The mission changed in another window. Cancel and reopen the form to review the latest revision.'); }
+        if (response.status === 409) {
+          await load();
+          throw new Error(path==='/mission-chat/review'?'The mission changed in another window. Send a message to review the latest revision.':'The mission changed in another window. Cancel and reopen the form to review the latest revision.');
+        }
+        if(path==='/mission-chat/review')throw new Error(`Mission could not be saved (${response.status}). Check your connection and try again.`);
         throw new Error(`Task could not be saved (${response.status}). Check the supported robot/terrain combination and keep descriptions short.`);
       }
       if(body.savedMission){
@@ -180,9 +187,8 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
       }
       token.value = ''; await load();
       try{await refreshSavedMissions();}catch(error){find('saved-missions-status').textContent=error.message;}
-      if(simulationTab){simulationTab.location.replace(new URL(`simulation.html?mission=${encodeURIComponent(scope.agentId)}`,location.href).href);find('mission-run-status').textContent='Press Start in the simulation tab.';}
-    } catch(error){simulationTab?.close();throw error;} finally { busy = false; controls(); }
-  }});
+    } finally { busy = false; controls(); }
+  }
   async function refreshSavedMissions(){
     const scope=current(),generation=version,select=find('saved-missions');
     const headers={'X-Prometheus-Access-Code':scope.accessCode};
@@ -254,7 +260,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     executionStatus.textContent = execution?.phase === 'closed' ? 'Result acknowledged. This simulation is complete.' : 'Simulation updated.';
   }, executionStatus); });
   find('mission-new').onclick = () => perform(async () => { await createNew(); }, status);
-  find('mission-edit').onclick=()=>wizard.start();
+  find('mission-edit').onclick=()=>setupInput.start();
   find('mission-run-external').onclick=()=>{
     if(find('mission-run-external').disabled)return;
     const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}`,'_blank');
@@ -265,7 +271,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
   const refresh = async () => {
     if (busy || refreshing || root.hidden || !getScope().agentId || !getScope().accessCode) return;
     refreshing = true;
-    try {await load();if(listedScope!==current().key)await refreshSavedMissions();if(separateSimulation&&!autoOpened&&snapshot){autoOpened=true;if(!snapshot.savedMission)wizard.start();}} catch (error) {status.textContent = error.message;}
+    try {await load();if(listedScope!==current().key)await refreshSavedMissions();if(separateSimulation&&!autoOpened&&snapshot){autoOpened=true;if(!snapshot.savedMission)setupInput.start();}} catch (error) {status.textContent = error.message;}
     finally {refreshing = false;}
   };
   const timer = setInterval(refresh, 3000);
@@ -274,6 +280,6 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
   return {refresh, clear() {
     version++; busy = false; snapshot = null; execution = null; events = []; token.value = '';listedScope=null;autoOpened=false;find('mission-run-status').textContent='';
     find('saved-missions').replaceChildren();find('saved-missions-status').textContent='';
-    status.textContent = ''; executionStatus.textContent = ''; wizard.clear(); render();
+    status.textContent = ''; executionStatus.textContent = ''; setupInput.clear(); render();
   }};
 }

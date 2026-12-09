@@ -7,12 +7,14 @@ const mission={missionType:'fire_hotspot_inspection',objective:'Find printed fir
 test.beforeEach(async({page})=>{
   await page.route('**/valerian/*.js',async route=>{
     const name=new URL(route.request().url()).pathname.split('/').pop();
-    const allowed=['room-workspace.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
+    const allowed=['room-workspace.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-chat.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
     if(!allowed.includes(name))return route.abort();
     await route.fulfill({contentType:'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
   });
   await page.route('**/__room_test',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><main id="root"></main></body></html>'}));
   await page.goto('/__room_test');
+  // Keep exact timeline fixtures reproducible. Variation cases override this draw.
+  await page.evaluate(()=>{Math.random=()=>0;});
 });
 async function mount(page){
   await page.evaluate(async mission=>{
@@ -54,7 +56,7 @@ test('builder, locked door, smoke and mission invalidation use the visible workf
   await expect(slot(page,6,6)).toBeHidden();
   await room(page,'shape').selectOption('rectangle');
   await room(page,'shape').selectOption('square');
-  await room(page,'tool').selectOption('door');await room(page,'locked').check();
+  await room(page,'tool').selectOption('door');await room(page,'door-state').selectOption('locked');
   await slot(page,1,0).click();
   await room(page,'tool').selectOption('fire_picture');await slot(page,5,0).click();
   await room(page,'smoke').check();
@@ -84,6 +86,72 @@ test('start executes autonomously without further action clicks and reports matc
   await expect(room(page,'grid')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:'target/room-simulation-mobile.png',fullPage:true});
+});
+
+test('a chair and table leave the target visible while blocking the first move',async({page})=>{
+  await mount(page);
+  for(const [type,x] of [['chair',1],['table',2],['fire_picture',3]]){
+    await room(page,'tool').selectOption(type);await slot(page,x,0).click();
+  }
+  await room(page,'generate').click();await room(page,'start').click();await room(page,'pause').click();
+  await expect(slot(page,3,0)).toHaveAttribute('aria-label',/Fire picture, visible to robot/);
+  await page.locator('[data-room-action="move"]').click();
+  await expect(room(page,'timeline')).toContainText('blocked [OBSTACLE_BLOCKED]');
+  await expect(room(page,'pose')).toContainText('(0, 0)');
+});
+
+test('autonomous search takes the open detour around a row of closed doors',async({page})=>{
+  await mount(page);
+  await slot(page,0,2).click();
+  await room(page,'tool').selectOption('door');
+  for(const x of [1,2,3,4])await slot(page,x,2).click();
+  await room(page,'tool').selectOption('fire_picture');await slot(page,5,2).click();
+  await page.clock.install();
+  await room(page,'generate').click();await room(page,'start').click();await page.clock.runFor(20000);
+  await expect(room(page,'pose')).toContainText('Phase: completed');
+  await expect(room(page,'timeline')).toContainText('take_photo(');
+  await expect(room(page,'timeline')).not.toContainText('open_door(');
+  await expect(slot(page,1,2)).toHaveAttribute('aria-label',/unlocked, closed/);
+});
+
+test('controlled draws take different near-tied routes in the same room',async({page})=>{
+  await mount(page);await slot(page,2,2).click();
+  await room(page,'generate').click();await page.clock.install();
+  for(const [draw,position] of [[0,'(4, 2)'],[0.99,'(2, 3)'],[0,'(4, 2)']]){
+    await page.evaluate(value=>{Math.random=()=>value;},draw);
+    await room(page,'start').click();await room(page,'pause').click();
+    await room(page,'step').click();await room(page,'step').click();
+    await expect(room(page,'pose')).toContainText(position);
+    await room(page,'edit').click();
+  }
+});
+
+test('autonomous search returns for tools and opens the only exit',async({page})=>{
+  await mount(page);
+  await room(page,'tool').selectOption('wall');await slot(page,0,1).click();await slot(page,1,1).click();
+  await room(page,'tool').selectOption('door');await room(page,'door-state').selectOption('locked');
+  await room(page,'door-tools').check();await slot(page,2,0).click();
+  await room(page,'tool').selectOption('fire_picture');await slot(page,5,0).click();
+  await page.clock.install();
+  await room(page,'generate').click();await room(page,'start').click();await page.clock.runFor(20000);
+  await expect(room(page,'pose')).toContainText('Phase: completed');
+  await expect(room(page,'timeline')).toContainText('blocked [DOOR_LOCKED]');
+  await expect(room(page,'timeline').locator('li').filter({hasText:'pick_up('})).toContainText('Robot (0, 0)');
+  await expect(room(page,'timeline').locator('li').filter({hasText:'use_door_tools('})).toContainText('Opened the lock');
+});
+
+test('the room controls show a wrong door method and accept the prompted retry',async({page})=>{
+  await mount(page);
+  await room(page,'tool').selectOption('door');await room(page,'door-swing').selectOption('east');await slot(page,1,0).click();
+  await room(page,'generate').click();await room(page,'start').click();await room(page,'pause').click();
+  await room(page,'target').selectOption({label:'Door (1, 0)'});
+  const open=page.locator('[data-room-action="open_door"]');
+  await room(page,'door-method').selectOption('pull');await open.click();
+  await expect(room(page,'timeline')).toContainText('blocked [DOOR_WRONG_METHOD]');
+  await expect(room(page,'timeline')).toContainText('Use push from this side.');
+  await expect(slot(page,1,0)).toHaveAttribute('aria-label',/closed/);
+  await room(page,'door-method').selectOption('push');await open.click();
+  await expect(slot(page,1,0)).toHaveAttribute('aria-label',/unlocked, open/);
 });
 
 for(const separateSimulation of [false,true])test(`mission workspace never mounts a room builder (separateSimulation=${separateSimulation})`,async({page})=>{
@@ -146,6 +214,7 @@ test('dropdowns and text define a complete task which then executes without furt
   await page.getByTestId('mission-confirm').check();await page.getByTestId('mission-next').click();
   expect(await page.evaluate(()=>window.saved.fields.location)).toBe('Training room A');
   await room(page,'tool').selectOption('door');await slot(page,1,0).click();
+  await room(page,'tool').selectOption('wall');await slot(page,0,1).click();
   await room(page,'tool').selectOption('fire_picture');await slot(page,5,0).click();
   await room(page,'generate').click();await room(page,'start').click();
   await page.clock.runFor(5000);
@@ -157,7 +226,7 @@ test('dropdowns and text define a complete task which then executes without furt
 test('saved layout survives reload and stays isolated from another mission instance',async({page})=>{
   await mount(page);
   await room(page,'shape').selectOption('rectangle');
-  await room(page,'tool').selectOption('door');await room(page,'locked').check();await slot(page,1,0).click();
+  await room(page,'tool').selectOption('door');await room(page,'door-state').selectOption('locked');await slot(page,1,0).click();
   await room(page,'smoke').check();await room(page,'heading').selectOption('2');
   await room(page,'save').click();await expect(room(page,'status')).toContainText('Room saved');
   await page.reload();await mount(page);await room(page,'load').click();
@@ -175,10 +244,11 @@ test('saved layout survives reload and stays isolated from another mission insta
 test('portable room import and report downloads preserve the original scene and actual outcomes',async({page})=>{
   await page.clock.install();await mount(page);
   await room(page,'tool').selectOption('door');await slot(page,1,0).click();
+  await room(page,'tool').selectOption('wall');await slot(page,0,1).click();
   await room(page,'tool').selectOption('fire_picture');await slot(page,5,0).click();
   const roomDownload=page.waitForEvent('download');await room(page,'export').click();
   const document=JSON.parse(await readFile(await (await roomDownload).path(),'utf8'));
-  expect(document.format).toBe('prometheus.room-scenario');expect(document.room.objects).toHaveLength(2);
+  expect(document.format).toBe('prometheus.room-scenario');expect(document.room.objects).toHaveLength(3);
   await room(page,'shape').selectOption('rectangle');
   await room(page,'import').setInputFiles({name:'room.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(document))});
   await expect(room(page,'status')).toContainText('Room loaded');await expect(room(page,'shape')).toHaveValue('square');
@@ -247,7 +317,7 @@ test('saved missions run exact snapshots repeatedly, export identity and reject 
     window.mission=mission;window.scope={agentId:'saved-a'};
     const {createRoom,place}=await import('/valerian/room-simulation.js');
     const {scenarioDocument}=await import('/valerian/room-artifacts.js');
-    const room=createRoom();place(room,'door',1,0,{locked:false});place(room,'fire_picture',5,0);
+    const room=createRoom();place(room,'door',1,0,{locked:false});place(room,'wall',0,1);place(room,'fire_picture',5,0);
     window.saved={name:'Mission A',configuredRevision:1,room:{id:'room-a',name:'Room A',revision:3,configuration:JSON.stringify(scenarioDocument(room))}};
     window.original=JSON.stringify(window.saved);
     const {mountRoomWorkspace}=await import('/valerian/room-workspace.js');

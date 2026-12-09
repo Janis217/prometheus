@@ -22,6 +22,7 @@ import ch.zhaw.prometheus.repositories.*;
 @Service
 public class MissionReviewService {
     public static final String AUDIT = "disaster_mission_review.";
+    private static final String ROOM_SIMULATION_REVISION = "disaster_room_simulation_revision";
     public record Provision(UUID scopeId, String name) {}
     public record Credential(UUID id, UUID scopeId, String name, String token) {
         @Override public String toString() { return "Credential[id=" + id + ", scopeId=" + scopeId + ", token=<redacted>]"; }
@@ -32,6 +33,7 @@ public class MissionReviewService {
     record Reviewer(UUID id, String name, boolean authenticated) {}
     public record Configuration(int expectedRevision, java.util.Map<String, String> fields,
             java.util.Map<String, String> platformEvidence, String robot, SavedMissionDetails.Input savedMission) {}
+    public record ChatConfiguration(Integer expectedRevision, SavedMissionDetails.Input savedMission) {}
     private final MissionSupervisorRepository supervisors;
     private final AccessCodeRepository scopes;
     private final AgentRepository agents;
@@ -73,12 +75,47 @@ public class MissionReviewService {
         }));
     }
 
+    public Review saveChat(UUID id, String code, ChatConfiguration input) {
+        return agentService.serialized(id, () -> transaction.execute(status -> {
+            checkScope(id, code);
+            var agent = agents.findById(id).orElseThrow(() -> failure(HttpStatus.NOT_FOUND));
+            if (!(agent.getCurrentState().ownPolicy() instanceof DisasterMissionPolicy policy)) throw failure(HttpStatus.NOT_FOUND);
+            if (input == null || input.expectedRevision() == null || input.savedMission() == null
+                    || input.savedMission().intent() == null || input.savedMission().simulationOptions() == null)
+                throw failure(HttpStatus.BAD_REQUEST);
+            var previous = DisasterMission.current(policy.storage());
+            if (input.expectedRevision() != previous.get("revision").getAsInt()
+                    || policy.storage().containsKey(DisasterMissionSimulation.KEY)) throw failure(HttpStatus.CONFLICT);
+            SavedMissionDetails.Input details;
+            try { details = SavedMissionDetails.validate(input.savedMission()); }
+            catch (SavedMissionDetails.InvalidIntent invalid) { throw invalid; }
+            catch (RuntimeException invalid) { throw failure(HttpStatus.BAD_REQUEST); }
+
+            int revision = input.expectedRevision() + 1;
+            var draft = new JsonObject();
+            draft.addProperty("missionType", "fire_hotspot_inspection");
+            draft.addProperty("objective", details.intent().objective());
+            draft.addProperty("environment", "indoor_flat");
+            draft.addProperty("location", details.room().name());
+            draft.addProperty("searchBoundary", "Saved room layout");
+            // A browser simulation has no operator declarations or supervisor approval.
+            var mission = DisasterMission.evaluate(draft, revision, false);
+            SavedMissionDetails.validateIntentMission(details.intent(), mission);
+            policy.storage().put(DisasterMission.KEY, mission);
+            policy.storage().put(ROOM_SIMULATION_REVISION, new com.google.gson.JsonPrimitive(revision));
+            SavedMissionDetails.write(policy.storage(), details, revision);
+            agents.saveAndFlush(agent);
+            return review(mission, agent.getStorage());
+        }));
+    }
+
     /** Structured operator input uses the same validation and approval boundary as chat edits. */
     public Review configure(UUID id, String code, Configuration input) {
         if (input == null || input.fields() == null || input.platformEvidence() == null || input.robot() == null)
             throw failure(HttpStatus.BAD_REQUEST);
         SavedMissionDetails.Input selected;
         try { selected = input.savedMission() == null ? null : SavedMissionDetails.validate(input.savedMission()); }
+        catch (SavedMissionDetails.InvalidIntent invalid) { throw invalid; }
         catch (RuntimeException invalid) { throw failure(HttpStatus.BAD_REQUEST); }
         var draft = new JsonObject();
         for (var entry : input.fields().entrySet()) {
@@ -104,11 +141,27 @@ public class MissionReviewService {
             var evaluated = DisasterMission.evaluate(draft, input.expectedRevision() + 1, false);
             if (!input.robot().equals(DisasterMission.text(evaluated, "selectedEmbodiment"))
                     || DisasterMission.text(evaluated, "question").startsWith("Please shorten")) throw failure(HttpStatus.BAD_REQUEST);
-            policy.storage().put(DisasterMission.KEY, evaluated);
             var existing = SavedMissionDetails.read(agent.getStorage());
             var details = selected != null ? selected : existing == null ? null : new SavedMissionDetails.Input(existing.name(), existing.room(), existing.simulationOptions());
-            if(selected!=null && existing!=null && input.savedMission().simulationOptions()==null)
-                details=new SavedMissionDetails.Input(selected.name(),selected.room(),existing.simulationOptions());
+            if (selected != null && existing != null && input.savedMission().simulationOptions() == null) {
+                var prior = existing.simulationOptions();
+                var options = selected.intent() == null ? prior : new SavedMissionDetails.SimulationOptions(
+                        prior.version(), prior.searchGoal(), prior.evidence(), selected.simulationOptions().doors(), prior.stepLimit());
+                details = new SavedMissionDetails.Input(selected.name(), selected.room(), options, selected.intent());
+            }
+            if (details != null && details.intent() == null && existing != null && existing.intent() != null
+                    && existing.room().equals(details.room())) {
+                try {
+                    SavedMissionDetails.validateIntent(existing.intent(), details.room(), details.simulationOptions());
+                    SavedMissionDetails.validateIntentMission(existing.intent(), evaluated);
+                    details = new SavedMissionDetails.Input(details.name(), details.room(), details.simulationOptions(), existing.intent());
+                } catch (SavedMissionDetails.InvalidIntent incompatible) {
+                    // Legacy edits can replace the objective or door policy without supplying a new intent.
+                }
+            }
+            if (details != null) SavedMissionDetails.validateIntentMission(details.intent(), evaluated);
+            policy.storage().put(DisasterMission.KEY, evaluated);
+            if (policy.storage().containsKey(ROOM_SIMULATION_REVISION)) policy.storage().remove(ROOM_SIMULATION_REVISION);
             if (details != null) SavedMissionDetails.write(policy.storage(), details, input.expectedRevision() + 1);
             agents.saveAndFlush(agent);
             return review(evaluated, agent.getStorage());
@@ -123,6 +176,7 @@ public class MissionReviewService {
             var supervisor = authenticate(id, code, token);
             var agent = agents.findById(id).orElseThrow(() -> failure(HttpStatus.NOT_FOUND));
             var values = agent.getStorage(); var mission = mission(values);
+            if (roomSimulation(mission, values)) throw failure(HttpStatus.CONFLICT);
             int version = version(values); String reference = safetyReference(mission);
             // Retries are idempotent only for exactly the same reviewer and request content.
             for (var entry : values.entrySet()) if (entry.getKey().startsWith(AUDIT)) {
@@ -184,7 +238,13 @@ public class MissionReviewService {
     }
     UUID scopeId(UUID id, String code) { return checkScope(id, code); }
     private Review review(JsonObject mission, java.util.Map<String, com.google.gson.JsonElement> values) {
-        return new Review(mission.toString(), version(values), safetyReference(mission), credentialRequired, SavedMissionDetails.read(values));
+        var result = mission.deepCopy();
+        if (roomSimulation(mission, values)) result.addProperty("simulationOnly", true);
+        return new Review(result.toString(), version(values), safetyReference(mission), credentialRequired, SavedMissionDetails.read(values));
+    }
+    private static boolean roomSimulation(JsonObject mission, java.util.Map<String, com.google.gson.JsonElement> values) {
+        var revision = values.get(ROOM_SIMULATION_REVISION);
+        return revision != null && revision.getAsInt() == mission.get("revision").getAsInt();
     }
     private static JsonObject mission(java.util.Map<String, com.google.gson.JsonElement> values) {
         if (!values.containsKey(DisasterMission.KEY)) throw failure(HttpStatus.NOT_FOUND);

@@ -1,0 +1,100 @@
+package ch.zhaw.prometheus.application;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails.HardConstraints;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails.IntentIssue;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails.MissionIntent;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails.Preferences;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails.SimulationOptions;
+
+record MissionChatFeedback(String status, String message, List<IntentIssue> issues, SavedMissionDetails.Input review) {
+    private static final String UNSUPPORTED = "The simulator can search a saved room for printed fire indicators and report observations or simulated photos. Try: Find the printed fire indicator and report what you observe.";
+
+    static MissionChatFeedback evaluate(Map<String, String> draft, SavedMissionDetails.Input selection) {
+        var room = selection.room();
+        var defaults = selection.simulationOptions();
+        var avoid = bool(draft.get("avoidClosedDoors"));
+        var intent = new MissionIntent(1d, room.id(), (double) room.revision(), value(draft, "objective"),
+                value(draft, "target"), new Preferences(value(draft, "speed"), value(draft, "thoroughness"),
+                        value(draft, "carefulness")), new HardConstraints(avoid, bool(draft.get("skipLockedDoors"))));
+        String doorDefault = avoid == null ? defaults.doors() : avoid ? "avoid_closed" : "open_unlocked";
+        var options = new SimulationOptions(1, draft.getOrDefault("searchGoal", defaults.searchGoal()),
+                draft.getOrDefault("evidence", defaults.evidence()), draft.getOrDefault("doors", doorDefault),
+                stepLimit(draft.get("stepLimit"), defaults.stepLimit()));
+
+        List<IntentIssue> issues = List.of();
+        try {
+            SavedMissionDetails.validateIntent(intent, room, options);
+        } catch (SavedMissionDetails.InvalidIntent invalid) {
+            issues = invalid.issues();
+        }
+        if (value(draft, "unsupportedAction") != null)
+            return unsupported(List.of(new IntentIssue("unsupportedAction", "unsupported")));
+        if (issues.stream().anyMatch(issue -> Set.of("objective", "target").contains(issue.field())
+                && issue.code().equals("unsupported"))) return unsupported(issues);
+        // An explicit contradiction or ambiguity takes priority over filling in another field.
+        for (var field : List.of("objective", "target", "doors", "avoidClosedDoors", "skipLockedDoors",
+                "searchGoal", "evidence", "speed", "thoroughness", "carefulness", "stepLimit")) {
+            String answer = draft.get(field);
+            if ("ambiguous".equals(answer) || "conflict".equals(answer))
+                return clarify(new IntentIssue(field, answer));
+        }
+        for (var issue : issues) if ("door_policy_conflict".equals(issue.code())) return clarify(issue);
+        if (!issues.isEmpty()) return clarify(issues.getFirst());
+
+        try {
+            SavedMissionDetails.validateOptions(options);
+        } catch (IllegalArgumentException invalid) {
+            String field = !Set.of("first", "all").contains(options.searchGoal()) ? "searchGoal"
+                    : !Set.of("photo", "observation").contains(options.evidence()) ? "evidence"
+                    : !Set.of("open_unlocked", "avoid_closed").contains(options.doors()) ? "doors" : "stepLimit";
+            return clarify(new IntentIssue(field, "invalid"));
+        }
+        return new MissionChatFeedback("review", "Your mission is ready to review.", List.of(),
+                new SavedMissionDetails.Input(selection.name(), room, options, intent));
+    }
+
+    private static String value(Map<String, String> draft, String field) {
+        String answer = draft.get(field);
+        return "ambiguous".equals(answer) || "conflict".equals(answer) ? null : answer;
+    }
+
+    private static Boolean bool(String value) {
+        if ("true".equals(value)) return true;
+        if ("false".equals(value)) return false;
+        return null;
+    }
+
+    private static double stepLimit(String value, double fallback) {
+        if (value == null) return fallback;
+        if (!value.matches("[0-9]{1,3}")) return Double.NaN;
+        return Double.parseDouble(value);
+    }
+
+    private static MissionChatFeedback unsupported(List<IntentIssue> issues) {
+        return new MissionChatFeedback("unsupported", UNSUPPORTED, issues, null);
+    }
+
+    private static MissionChatFeedback clarify(IntentIssue issue) {
+        String question = switch (issue.field()) {
+            case "objective" -> "What should the robot do in this room?";
+            case "target" -> "Should the robot look for printed fire indicators?";
+            case "doors", "avoidClosedDoors", "hardConstraints.avoidClosedDoors" ->
+                    "Should the robot avoid all closed doors or try opening unlocked doors?";
+            case "skipLockedDoors", "hardConstraints.skipLockedDoors" ->
+                    "Should the robot skip locked doors if it encounters them?";
+            case "speed", "preferences.speed" -> "Should the robot use low, balanced, or high speed?";
+            case "thoroughness", "preferences.thoroughness" -> "Should search thoroughness be low, balanced, or high?";
+            case "carefulness", "preferences.carefulness" -> "Should carefulness near obstacles be low, balanced, or high?";
+            case "searchGoal" -> "Should the robot stop after the first indicator or search for all reachable indicators?";
+            case "evidence" -> "Should the robot take simulated photos or report observations only?";
+            case "stepLimit" -> "What step limit should the run use, from 1 to 512?";
+            default -> "Which saved room revision should the robot search?";
+        };
+        return new MissionChatFeedback("clarify", question, List.of(issue), null);
+    }
+}

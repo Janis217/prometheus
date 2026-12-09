@@ -59,6 +59,11 @@ public class OpenAILanguageModelGateway implements LanguageModelGateway {
     @Override public GuardInferenceExecutor guardExecutor() { return guardExecutor; }
     @Override public boolean supportsBehaviourSpeculation() { return true; }
 
+    public boolean hasCredentials() {
+        String key = properties.getKey();
+        return key != null && !key.isBlank() && !"Bearer null".equals(key) && !"Bearer".equals(key.strip());
+    }
+
     @Override public GuardInferenceOptions guardInferenceOptions() {
         return new GuardInferenceOptions(GuardInferenceOptions.Strategy.valueOf(properties.getGuardStrategy().toUpperCase(java.util.Locale.ROOT)),
                 properties.getGuardBatchSize(), properties.getGuardMaxCharacters());

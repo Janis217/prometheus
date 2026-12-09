@@ -39,11 +39,19 @@ test('build two named rooms without a mission and restore all state after reload
   await item(page,'shape').selectOption('l_shaped');await item(page,'smoke').check();
   await item(page,'heading').selectOption('3');
   await item(page,'tool').selectOption('robot');await slot(page,0,1).click();
-  await item(page,'tool').selectOption('door');await item(page,'locked').check();await slot(page,1,0).click();
-  await item(page,'locked').uncheck();await item(page,'open').check();await slot(page,2,0).click();
-  for(const [tool,x,y] of [['window',3,0],['picture',4,0],['fire_picture',5,0],['chair',2,2],['table',3,2]]){
+  await item(page,'tool').selectOption('door');await item(page,'door-state').selectOption('locked');
+  await item(page,'door-swing').selectOption('west');
+  await item(page,'door-tools').check();await slot(page,1,0).click();
+  await item(page,'door-tools').uncheck();await item(page,'door-swing').selectOption('east');await slot(page,2,1).click();
+  await item(page,'door-state').selectOption('open');await expect(item(page,'door-tools')).toBeHidden();
+  await slot(page,2,0).click();
+  await item(page,'door-state').selectOption('random');await slot(page,3,1).click();
+  for(const [tool,x,y] of [['window',3,0],['picture',4,0],['fire_picture',5,0],['chair',2,2],['table',3,2],['fire_picture',1,2],['picture',1,3],['bin',3,4],['cabinet',3,5]]){
     await item(page,'tool').selectOption(tool);await slot(page,x,y).click();
   }
+  await item(page,'tool').selectOption('random_obstacle');
+  for(const type of ['chair','table','bin'])await page.locator(`[data-obstacle-outcome="${type}"]`).uncheck();
+  await slot(page,4,1).click();
   await page.locator('#room-name').fill('Training A');await page.locator('#save-room').click();
   await expect(page.locator('#library-status')).toHaveText('Saved Training A, revision 1.');
   const first=await page.locator('#saved-rooms').inputValue();
@@ -55,8 +63,15 @@ test('build two named rooms without a mission and restore all state after reload
   await page.locator('#saved-rooms').selectOption(first);await page.locator('#open-room').click();
   await expect(item(page,'shape')).toHaveValue('l_shaped');await expect(item(page,'smoke')).toBeChecked();
   await expect(item(page,'heading')).toHaveValue('3');await expect(slot(page,6,6)).toBeHidden();
-  await expect(slot(page,1,0)).toHaveAttribute('aria-label',/locked, closed/);
+  await expect(slot(page,1,0)).toHaveAttribute('aria-label',/locked, closed, tools can open, opens toward west/);
+  await expect(slot(page,2,1)).toHaveAttribute('aria-label',/locked, closed, tools cannot open, opens toward east/);
   await expect(slot(page,2,0)).toHaveAttribute('aria-label',/unlocked, open/);
+  await expect(slot(page,3,1)).toHaveAttribute('aria-label',/Door, random at run start/);
+  await expect(slot(page,1,2)).toHaveAttribute('aria-label',/Fire picture/);
+  await expect(slot(page,1,3)).toHaveAttribute('aria-label',/Non-fire picture/);
+  await expect(slot(page,3,4)).toHaveAttribute('aria-label',/Bin/);
+  await expect(slot(page,3,5)).toHaveAttribute('aria-label',/Cabinet/);
+  await expect(slot(page,4,1)).toHaveAttribute('aria-label',/Random obstacle tile, possible outcomes empty, cabinet/);
   const downloadPromise=page.waitForEvent('download');await item(page,'export').click();
   const restored=JSON.parse(await readFile(await (await downloadPromise).path(),'utf8'));
   expect(restored.room).toEqual(original.room);
@@ -70,6 +85,16 @@ test('build two named rooms without a mission and restore all state after reload
 
 test('import/export work before login and invalid saves/imports retain the draft',async({page})=>{
   await item(page,'shape').selectOption('rectangle');
+  await item(page,'tool').selectOption('wall');await slot(page,2,2).click();
+  await item(page,'tool').selectOption('fire_picture');await slot(page,3,1).click();
+  await item(page,'fire-candidates').locator('summary').click();
+  await item(page,'candidate-picture').selectOption({label:'Fire picture (3, 1)'});
+  await item(page,'candidate-x').fill('2');await item(page,'candidate-y').fill('2');
+  await item(page,'candidate-add').click();
+  await expect(item(page,'status')).toContainText('free slots');
+  await item(page,'candidate-x').fill('4');await item(page,'candidate-add').click();
+  await expect(slot(page,4,2)).toHaveText('F?');
+  await expect(slot(page,4,2)).toBeDisabled();
   await page.locator('#save-room').click();await expect(page.locator('#library-status')).toContainText('room name');
   await expect(item(page,'shape')).toHaveValue('rectangle');
   await item(page,'import').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{}')});
@@ -79,8 +104,19 @@ test('import/export work before login and invalid saves/imports retain the draft
   await page.locator('#new-room').click();
   await item(page,'import').setInputFiles({name:'room.json',mimeType:'application/json',buffer:exported});
   await expect(item(page,'shape')).toHaveValue('rectangle');
+  await expect(slot(page,2,2)).toHaveAttribute('aria-label',/Interior wall/);
+  await expect(slot(page,4,2)).toHaveAttribute('aria-label',/Fire picture candidate for \(3, 1\)/);
   await page.locator('#room-name').fill('Imported');await page.locator('#save-room').click();
   await expect(page.locator('#library-status')).toHaveText('Saved Imported, revision 1.');
+  const id=await page.locator('#saved-rooms').inputValue();
+  await page.reload();await page.locator('#saved-rooms').selectOption(id);await page.locator('#open-room').click();
+  await expect(slot(page,2,2)).toHaveText('■');
+  await expect(slot(page,4,2)).toHaveText('F?');
+  await item(page,'fire-candidates').locator('summary').click();
+  await item(page,'candidate-picture').selectOption({label:'Fire picture (3, 1)'});
+  await item(page,'candidate-list').getByRole('button',{name:'Remove candidate'}).click();
+  await expect(slot(page,4,2)).toBeEnabled();
+  await expect(slot(page,3,1)).toHaveText('F');
 });
 
 test('another tab cannot silently overwrite a newer revision',async({page,context})=>{

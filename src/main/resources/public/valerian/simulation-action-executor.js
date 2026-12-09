@@ -1,5 +1,5 @@
-import {headings,inside,visibleCells,opaque,applyObstacleMoves} from './room-world.js';
-import {actionProtocolVersion,directionNames,validateActionRequest,findingParameters} from './simulation-actions.js';
+import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);
@@ -31,19 +31,60 @@ function evidence(run,p,photo){
   return ok(photo?'Simulated fire-indicator photo recorded.':'Simulated fire-indicator observation recorded; no photo captured.',
     {simulated:true,objectId:target.id,x:target.x,y:target.y,evidenceType:photo?'simulated_photo':'observation',...(photo?{photoId:`simulated-photo:${target.id}`}:{})});
 }
+function openDoor(run,p,useTools){
+  if(p.force!==false)return invalid('Forcing doors is not supported.');
+  if(Object.hasOwn(p,'method')&&p.method!=='push'&&p.method!=='pull')return invalid('Door opening method must be push or pull.');
+  if(run.specification.simulationOptions.doors==='avoid_closed')return outcome('blocked','DOOR_POLICY','Mission door policy forbids opening closed doors.');
+  const target=targetFor(run,p),robot=run.room.robot;
+  if(!target||target.type!=='door')return blocked('TARGET_NOT_VISIBLE','No perceived door selected.');
+  if(changedTarget(target,p))return blocked('TARGET_MOVED','Door moved after the action was planned.');
+  if(Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)>1)return blocked('OUT_OF_REACH','Door is out of reach.');
+  if(run.specification.intent?.hardConstraints?.skipLockedDoors===true&&!target.open
+    &&(target.locked||run.failedDoors.includes(target.id))){
+    if(!run.skippedLockedDoors.includes(target.id))run.skippedLockedDoors.push(target.id);
+    return outcome('blocked','DOOR_POLICY','Mission policy skips locked doors.',{doorId:target.id,open:false,locked:true});
+  }
+  const requiredMethod=doorOpeningMethod(target,robot);
+  if(!target.open&&requiredMethod===null)
+    return blocked('DOOR_WRONG_SIDE','Approach along the door swing axis.',{doorId:target.id,open:false,opensToward:target.opensToward});
+  if(useTools){
+    if(target.open||!target.locked)return blocked('DOOR_NOT_LOCKED','Select a closed, locked door.');
+    if(!run.inventory.doorTools)return blocked('TOOLS_REQUIRED','Pick up the simulated door tools first.');
+  }else if(target.locked&&!target.open){if(!run.failedDoors.includes(target.id))run.failedDoors.push(target.id);return blocked('DOOR_LOCKED','Door is locked.',{doorId:target.id,open:false,locked:true});}
+  if(!target.open&&requiredMethod&&p.method!==requiredMethod)
+    return blocked('DOOR_WRONG_METHOD',`Use ${requiredMethod} from this side.`,
+      {doorId:target.id,open:false,attemptedMethod:p.method??null,requiredMethod});
+  if(useTools){
+    const doorId=target.id;
+    if(target.toolsCanOpen!==true){
+      if(!run.failedDoors.includes(doorId))run.failedDoors.push(doorId);
+      if(!run.resistantDoors.includes(doorId))run.resistantDoors.push(doorId);
+      return outcome('blocked','DOOR_TOOL_RESISTED','The simulated tools could not open this lock.',{doorId,open:false,locked:true});
+    }
+    target.locked=false;
+    target.open=true;
+    run.failedDoors=run.failedDoors.filter(id=>id!==doorId);
+    return ok('Opened the lock with simulated door tools.',{doorId,open:true,locked:false,...(p.method?{method:p.method}:{})});
+  }
+  const method=target.open?undefined:p.method;
+  target.open=true;
+  return ok(method?`Door opened with ${method}.`:'Door is open.',
+    {doorId:target.id,open:true,locked:target.locked,...(method?{method}:{})});
+}
 // Each registered function owns its simulation checks and effects. No hardware is invoked.
 const functions={
-  observe(run){const visible=visibleCells(run.room);return ok('Current perception refreshed.',{visible:[...visible],objects:structuredClone(run.room.objects.filter(o=>visible.has(`${o.x},${o.y}`)))});},
+  observe(run){const visible=visibleCells(run.room);return ok('Current perception refreshed.',{visible:[...visible],objects:perceivedObjects(run.room,visible)});},
   move(run,p){
     const robot=run.room.robot,direction=directionNames.indexOf(p.direction);
     if(direction<0||p.distanceMeters!==1||direction!==robot.heading)return invalid('Move requires the current heading and a one-metre distance.');
     if(!samePosition(robot,p.from))return blocked('POSE_CHANGED','Robot pose changed after the action was planned.');
     const [dx,dy]=headings[direction],to={x:robot.x+dx,y:robot.y+dy};
     if(!samePosition(to,p.to))return invalid('Move destination does not match its direction and distance.');
-    if(opaque(run.room,to.x,to.y)){
-      const obstacle=run.room.objects.find(o=>samePosition(o,to));
-      return blocked(!inside(run.room,to.x,to.y)?'WALL_BLOCKED':obstacle?.type==='door'?'DOOR_CLOSED':'OBSTACLE_BLOCKED',
-        'Wall, furniture or closed door blocks movement.',{attemptedPosition:to,obstacle:obstacle?{id:obstacle.id,type:obstacle.type,position:to}:null,distanceMovedMeters:0});
+    const obstacle=run.room.objects.find(o=>samePosition(o,to));
+    const outside=!inside(run.room,to.x,to.y);
+    if(outside||blocksMovement(obstacle)){
+      return blocked(outside||obstacle.type==='wall'?'WALL_BLOCKED':obstacle.type==='door'?'DOOR_CLOSED':'OBSTACLE_BLOCKED',
+        'Wall, obstacle or closed door blocks movement.',{attemptedPosition:to,obstacle:obstacle?{id:obstacle.id,type:obstacle.type,position:to}:null,distanceMovedMeters:0});
     }
     robot.x=to.x;robot.y=to.y;return ok('Moved one metre.',{position:to,direction:p.direction,distanceMovedMeters:1});
   },
@@ -53,16 +94,8 @@ const functions={
     if(p.direction!=='clockwise'||p.angleDegrees!==90||p.toHeading!==directionNames[(robot.heading+1)%4])return invalid('Turn requires a clockwise 90-degree rotation.');
     robot.heading=(robot.heading+1)%4;return ok('Turned clockwise.',{heading:directionNames[robot.heading],angleDegrees:90});
   },
-  open_door(run,p){
-    if(p.force!==false)return invalid('Forcing doors is not supported.');
-    if(run.specification.simulationOptions.doors==='avoid_closed')return outcome('blocked','DOOR_POLICY','Mission door policy forbids opening closed doors.');
-    const target=targetFor(run,p),robot=run.room.robot;
-    if(!target||target.type!=='door')return blocked('TARGET_NOT_VISIBLE','No perceived door selected.');
-    if(changedTarget(target,p))return blocked('TARGET_MOVED','Door moved after the action was planned.');
-    if(Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)>1)return blocked('OUT_OF_REACH','Door is out of reach.');
-    if(target.locked&&!target.open){if(!run.failedDoors.includes(target.id))run.failedDoors.push(target.id);return blocked('DOOR_LOCKED','Door is locked.',{doorId:target.id,open:false,locked:true});}
-    target.open=true;return ok('Door is open.',{doorId:target.id,open:true,locked:target.locked});
-  },
+  open_door(run,p){return openDoor(run,p,false);},
+  use_door_tools(run,p){return openDoor(run,p,true);},
   take_photo(run,p){return evidence(run,p,true);},
   record_observation(run,p){return evidence(run,p,false);},
   fetch(run,p){
@@ -71,11 +104,55 @@ const functions={
     if(changedTarget(target,p))return blocked('TARGET_MOVED','Object moved after the action was planned.');
     return outcome('not_implemented','NOT_IMPLEMENTED','Simulated manipulation is not implemented; no object or world state changed.',{objectId:target.id,worldChanged:false});
   },
-  pick_up(run,p){return functions.fetch(run,p);},
+  pick_up(run,p){
+    if(p.objectId!==doorToolKitId)return functions.fetch(run,p);
+    if(run.specification.intent?.hardConstraints?.skipLockedDoors===true)
+      return outcome('blocked','DOOR_POLICY','The mission skips locked doors, so door tools are unavailable.');
+    const start=run.specification.room.configuration.robot;
+    const position={x:start.x,y:start.y};
+    if(!samePosition(start,p.position))return invalid('Tool pickup must target the original starting tile.');
+    if(!samePosition(run.room.robot,start))
+      return blocked('OUT_OF_REACH','Return to the starting tile to pick up door tools.',{objectId:doorToolKitId,position});
+    if(run.inventory.doorTools)
+      return outcome('blocked','ALREADY_CARRYING_TOOLS','Door tools are already in inventory.',{inventory:{...run.inventory}});
+    run.inventory.doorTools=true;
+    return ok('Picked up door tools.',{objectId:doorToolKitId,position,inventory:{...run.inventory}});
+  },
+  relocate_obstacle(run,p){
+    const target=targetFor(run,p),robot=run.room.robot;
+    if(!target)return blocked('TARGET_NOT_VISIBLE','Select a visible obstacle.');
+    if(changedTarget(target,p))return blocked('TARGET_MOVED','Obstacle moved after the action was planned.');
+    if(!isRelocatableObstacle(target))return blocked('OBSTACLE_NOT_RELOCATABLE','Select furniture that can be relocated.');
+    if(Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)!==1)return blocked('OUT_OF_REACH','Move next to the obstacle first.');
+    const to=p.destination;
+    if(!to||!inside(run.room,to.x,to.y)||Math.abs(target.x-to.x)+Math.abs(target.y-to.y)!==1)
+      return blocked('INVALID_DESTINATION','Choose an adjoining tile inside the room.');
+    const from={x:target.x,y:target.y};
+    const destination={x:to.x,y:to.y};
+    if(occupiedAt(run.room,to.x,to.y))
+      return blocked('DESTINATION_OCCUPIED','Choose a free tile. The obstacle stayed in place.',{objectId:target.id,from,to:destination});
+    const elapsedSeconds=relocationSeconds(target);
+    if(!isLightObstacle(target)){
+      const knownImmovable=run.immovableObstacles.includes(target.id);
+      if(knownImmovable||run.random()<0.25){
+        if(!knownImmovable)run.immovableObstacles.push(target.id);
+        return outcome('blocked','OBSTACLE_IMMOVABLE','The obstacle is too heavy to move.',
+          {objectId:target.id,type:target.type,from,to:from,elapsedSeconds:knownImmovable?0:3});
+      }
+      const roll=run.random(), damage={object:roll<0.02,robot:roll>=0.02&&roll<0.03};
+      if(damage.object)run.damage.objects[target.id]=(run.damage.objects[target.id]??0)+1;
+      if(damage.robot)run.damage.robot++;
+      Object.assign(target,destination);
+      const effect=damage.object?' The obstacle was damaged.':damage.robot?' The robot was damaged.':'';
+      return ok(`Moved the ${target.type} in ${elapsedSeconds} simulated seconds.${effect}`,
+        {objectId:target.id,type:target.type,from,to:destination,elapsedSeconds,damage});
+    }
+    Object.assign(target,destination);
+    return ok(`Moved the ${target.type} from (${from.x}, ${from.y}) to (${to.x}, ${to.y}) in ${elapsedSeconds} simulated seconds.`,
+      {objectId:target.id,type:target.type,from,to:destination,elapsedSeconds});
+  },
   report_findings(run,p){
-    const all=run.specification.simulationOptions.searchGoal==='all';
-    const coverage=all?(run.searchExhausted?'reachable_observed_cells':'incomplete'):'first_finding';
-    const partial=all&&(!run.searchExhausted||!!(run.failedDoors.length||run.avoidedDoors.length||run.observedObjects.some(o=>o.type==='fire_picture'&&!run.confirmed.includes(o.id))));
+    const {coverage,partial}=findingCoverage(run);
     if(p.missionId!==(run.specification.savedMission?.id||null)||p.missionRevision!==run.missionRevision||p.recipient!=='supervisor'
       ||!sameData(p.findings,findingParameters(run))||typeof p.partial!=='boolean'
       ||p.coverage!==coverage||p.partial!==partial)return invalid('Report parameters must match captured findings and actual search coverage.');
@@ -83,18 +160,28 @@ const functions={
     run.phase=partial?'partial':'completed';
     let message=run.specification.simulationOptions.evidence==='photo'?'Reported simulated photographic evidence.':'Reported simulated observations; no photos captured.';
     if(partial)message+=' Search ended with limited coverage; partial results.';
+    if(partial&&run.scanCoverageLimited)message+=' Some smoke scan headings were unchecked.';
+    if(partial&&run.skippedLockedDoors.length)message+=' Locked doors were skipped by mission policy.';
+    if(partial&&run.relocationBlocked)message+=' An obstacle still blocks the route.';
     else if(p.coverage==='reachable_observed_cells')message+=' Search exhausted reachable observed cells; all reachable findings recorded.';
     return ok(message,{confirmed:[...run.confirmed],photos:[...run.photographed],findings:structuredClone(p.findings),recipient:p.recipient,coverage:p.coverage,partial});
   },
   stop(run,p){
-    if(!['operator_requested','step_limit','search_exhausted','locked_doors','door_policy'].includes(p.reason))return invalid('Unknown stop reason.');
+    const terminal={
+      search_exhausted:['SEARCH_EXHAUSTED','Search exhausted reachable observed cells. No fire-indicator evidence found.'],
+      scan_coverage_limited:['SCAN_COVERAGE_LIMITED','Search ended with unchecked smoke scan headings. No evidence found in scanned areas.'],
+      locked_doors:['DOOR_LOCKED','Search blocked by locked doors. No target photo or completion claimed.'],
+      skip_locked_doors:['DOOR_POLICY','Search blocked after skipping locked doors. No target photo or completion claimed.'],
+      door_policy:['DOOR_POLICY','Search limited by mission policy with closed doors avoided. No completion claimed.'],
+      relocation_blocked:['RELOCATION_BLOCKED','An obstacle still blocks the route. No viable relocation or detour remains.'],
+    };
+    if(!['operator_requested','step_limit'].includes(p.reason)&&!Object.hasOwn(terminal,p.reason))return invalid('Unknown stop reason.');
     let code='OPERATOR_STOP',message='Operator stopped the simulation.';run.phase='stopped';
     if(p.reason==='step_limit'){
       code='STEP_LIMIT';run.phase=run.confirmed.length?'partial':'blocked';message=`Autonomous step limit (${run.specification.simulationOptions.stepLimit}) reached; partial results: ${run.confirmed.length} findings. No completion claimed.`;
     }else if(p.reason!=='operator_requested'){
       run.phase=p.reason==='search_exhausted'?'not_found':'blocked';
-      code=p.reason==='search_exhausted'?'SEARCH_EXHAUSTED':p.reason==='locked_doors'?'DOOR_LOCKED':'DOOR_POLICY';
-      message=p.reason==='door_policy'?'Search limited by mission policy: closed doors avoided; no completion claimed.':p.reason==='locked_doors'?'Search blocked by locked doors; no target photo or completion claimed.':'Search exhausted reachable observed cells; no fire-indicator evidence found.';
+      [code,message]=terminal[p.reason];
     }
     return {...ok(message,{phase:run.phase,confirmed:[...run.confirmed],photos:[...run.photographed],findings:findingParameters(run),partial:run.phase==='partial'}),code};
   },

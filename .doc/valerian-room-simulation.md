@@ -6,13 +6,19 @@ Open `/` or `/valerian/`. The home screen has two choices:
 
 1. **Create simulation room** opens the room builder in a new tab. Name and save
    a layout, then return to the first tab.
-2. **Start a mission** opens the original Valerian cockpit in the first tab,
-   with guided questions in its Interaction panel. Enter an access code if
-   requested; an existing session is reused. Sensing/camera components remain
-   governed by the selected agent's existing capabilities.
-3. At the end, name the mission, select its saved room and confirm the answers.
-   Simulation settings are optional and collapsed by default.
-4. **Run simulation** saves the task/room and opens `simulation.html` in a new tab.
+2. **Start a mission** opens the cockpit with a room-backed chat draft.
+   Enter an access code if requested. The cockpit reuses an existing session.
+3. Select a saved room and describe the task in plain language. **Send** uses
+   the model to extract mission details from your message and a room summary.
+   Follow-up messages update the draft in the current tab. If extraction fails,
+   the last draft and unsent message stay available for retry. The chat asks
+   one question at a time when details need clarification and suggests a
+   supported request when needed. A complete draft opens a review with the
+   exact room revision and effective simulation settings. Choose **Save mission**
+   to keep that reviewed simulation configuration.
+4. After saving, or after opening a previously saved mission, select **Run simulation** to open
+   `simulation.html` in a new tab. The Developer Cockpit also retains guided
+   task configuration and the existing review workflow.
 5. **Start** begins execution there. The room and step output share the same
    simulation events. Pause/resume, Stop, repeat and export are available.
 
@@ -171,13 +177,49 @@ limits are rejected before storage or simulation replacement.
 Repeatable paired example: square room, robot at (0,0) facing east, fire pictures
 at (1,0) and (5,5). First/photo produces one photo. All/observation produces two
 findings and zero photos. All/photo with step limit 1 captures the adjacent
-picture then stops partial. In a room with a closed unlocked door at (1,0) and
-a picture at (5,0), open-unlocked opens the door; avoid-closed takes another route.
+picture then stops partial. Put a closed unlocked door at (1,0), a chair at
+(0,1), and a picture at (5,0). Open-unlocked can take the only exit.
+Avoid-closed reports that the mission policy blocks the route.
 
 Technical persistence: `PUT /demo/agents/{id}/mission-configuration` optionally
 accepts `savedMission: {name, room: {id, revision, name, configuration}, simulationOptions: {version: 1, searchGoal, evidence, doors, stepLimit}}`.
 `configuration` is a version-1 room-scenario JSON string. The scoped
 `mission-review` response includes `savedMission` and its `configuredRevision`.
+Structured clients can include `savedMission.intent`. Version 1 binds
+`roomId` and `roomRevision` to the selected snapshot. It requires the objective
+`Find printed fire indicator`, target `printed_fire_indicator`, and the
+`speed`, `thoroughness`, and `carefulness` preferences. Each preference
+accepts `low`, `balanced`, or `high`. The `avoidClosedDoors` and
+`skipLockedDoors` hard constraints are explicit booleans.
+
+When supplied, `simulationOptions.doors` must agree with
+`hardConstraints.avoidClosedDoors`. When omitted, the server derives the
+door policy from the constraint. Missing and conflicting intent fields return
+HTTP 422 with an `issues` array of `field` and `code` pairs. A failed update
+leaves the saved revision intact. Existing records may omit `intent`.
+
+The simulator skips closed doors as soon as it has evidence they are locked
+when `skipLockedDoors` is enabled. It searches for a detour and reports a
+blockage if the lock cuts off the search. The run report records skipped door
+IDs.
+
+Low, balanced and high speed assign 2, 1 and 0.5 simulated seconds to movement
+and quarter turns respectively. Route estimates use those movement costs. Door,
+tool and evidence actions keep their fixed costs. The browser playback interval
+stays fixed. In smoke, low thoroughness scans at least two headings during
+exploration, balanced scans all four during exploration, and high finishes the
+local scan before pursuing a sighting. Search-all reports incomplete coverage
+when smoke headings remain unchecked at the end. First/all, evidence, step
+limits and door constraints still apply. Run exports include elapsed time and
+the count of visited cells, observed cells and scanned headings.
+
+Carefulness changes the penalties in route estimates. Low, balanced and high
+assign 2, 4 and 8 units to an uncertain lock attempt, 0, 0 and 4 to a light
+relocation, and 1, 4 and 8 to a heavy relocation. The timeline and export show
+the selected preference and the penalties for each candidate. These penalties
+affect route selection. Action duration, damage probabilities, and door
+constraints retain their own rules.
+
 Room layouts are validated server-side and stripped to known fields. Metadata
 and bounded JSON-string chunks use existing agent Storage entries under
 `saved_mission` / `saved_mission.room.*`, avoiding the 2048-character entry limit.
@@ -196,11 +238,11 @@ provides supporting validation; its perception, movement and photos are syntheti
    another tab. Choose square, rectangle or L-shaped, place objects, set door
    states, robot pose and optional smoke, then name and save the room.
 2. Return to the first tab and choose **Start a mission**. Enter the access code
-   if requested; guided questions run in the original Valerian interface.
-3. Choose **Find printed fire indicator** on **Flat indoor terrain**, and complete
-   the location/boundary, hazards, stop conditions and safety declarations.
-4. At the end, name the mission and select the saved room. Review the answers
-   and optional simulation settings, confirm and press **Run simulation**.
+   if requested.
+3. Select a saved room and send a plain-language description. Answer any
+   clarification questions, then review and save the mission.
+4. For a previously saved mission, select it under **Saved missions** and
+   choose **Open saved mission**, then **Run simulation**.
 5. The separate simulation tab shows the saved starting world. Press **Start**.
    The robot searches, approaches a perceived indicator and executes the selected
    evidence/report functions automatically. Room and text output use the same events.
@@ -217,15 +259,31 @@ provides supporting validation; its perception, movement and photos are syntheti
 - The player exports mission/task and room revisions, initial/final state,
   function calls, actual results and observations. Reports cannot be imported as
   rooms or resumed runs. Active runs are local to their simulation tab.
+- Expand **Route decision** in the player timeline for the observed objects, the
+  chosen route, and estimates for the alternatives. After a blockage or obstacle
+  move, the decision links back to the feedback step. The run JSON includes
+  these decisions with the events and counts them in its summary.
 - The old per-mission inline room-draft buttons are no longer exposed in a cockpit.
 
 ## Challenging variants
 
 - Place a closed door immediately east of the east-facing robot. The robot
   automatically attempts `open_door` when its route reaches that door. Unlocked
-  doors open; locked doors fail once and are avoided. The robot replans or ends
+  doors open; a lock triggers replanning. The robot replans or ends
   with `blocked` if the remaining search is inaccessible. A no-target search
   ends with `not_found`; neither outcome reports a successful photo.
+- Known routes are compared using one estimated time unit per move or
+  clockwise quarter turn and three per door attempt. An open detour can win
+  even when it covers more tiles. The planner recalculates after each action.
+- When multiple viable choices are within one estimated time unit of the
+  best, the simulator can draw among them. A viable choice is held through
+  turns on the same tile. Reusing the same draws reproduces the route.
+- When a lock blocks progress, the planner compares the time to the next
+  exploration tile plus eight uncertainty units with the route to the kit and
+  back to a lock. The tool estimate includes one pickup unit, three attempt
+  units and four units for uncertainty about the lock. A known route to a
+  target takes priority. A resistant lock is remembered and skipped on later
+  automatic attempts during that run.
 - Enable smoke. Only the robot cell and one field directly ahead are perceived.
   Rotate to change that field; the grey overview cells are not robot perception.
   Hidden picture IDs cannot be used to take photos.
@@ -264,13 +322,56 @@ quality claim is made or required. Human usability review remains separate.
 - This simulator requires a complete, nonblocked specification; it does not
   confer or require operational supervisor authority. The previous authenticated
   R-204 adapter remains separate under **Legacy R-204 scripted simulation**.
-- Wall items are represented by boundary grid slots rather than wall edges.
-  Doors govern traversal of their slot. Clear air uses omnidirectional grid
-  line-of-sight; smoke restricts perception to one forward cell (one metre).
-- `fetch` and `pick_up` are explicit NOT_IMPLEMENTED function placeholders for
-  reachable furniture, with no manipulation physics or world change.
-- Autonomous execution is deterministic for the single printed-fire-indicator
-  task; text fields do not constitute an arbitrary robot programming language.
+- Windows use boundary grid slots. Doors and pictures can use boundary or
+  interior slots. Closed doors block movement through their slot.
+- Set a door to open, closed and unlocked, or locked before placing it. Locked
+  doors save the **Tools can open this lock** choice. The robot learns whether
+  a lock accepts tools from the attempt result.
+- **Door opens toward** records the side the door swings into. For example,
+  a northward swing opens toward someone standing north of the door and away
+  from someone standing south. Pull from the swing side or push from the
+  opposite side. A wrong attempt leaves the door closed and reports the
+  required method. A side approach requires repositioning.
+- **Random at run start** gives each door an independent, equally likely draw
+  among those three states on every Start. A random lock is tool-openable.
+  The room keeps its random setting, and the run report records the drawn state.
+- **Fire picture candidate positions** reserves additional free slots for a
+  placed fire picture. The original slot remains a candidate. The player
+  marks candidates as **F?** before Start, then draws one eligible slot for
+  each picture. The saved list stays intact. Run reports record the chosen slots.
+- Place an interior wall (■) on a free grid slot to block movement and sight
+  beyond that slot. Clear air uses omnidirectional grid line-of-sight; smoke
+  restricts perception to one forward cell (one metre).
+- Chairs, tables, bins and cabinets block movement. The robot can see past
+  these obstacles within its current visibility range.
+- Pause next to an obstacle to use **Move obstacle** in the player. Select a
+  free adjoining tile. Chairs and bins take two simulated seconds to move.
+  Tables and cabinets have a 25% chance of being immovable for the run. A
+  successful heavy move takes six simulated seconds and has a 2% chance of
+  obstacle damage or a separate 1% chance of robot damage. The run report
+  records the effects. Damage counts reset on each Start.
+  A scheduled move can occupy the destination just before relocation. The
+  original obstacle stays in place, and the player refreshes the available tiles.
+  Destination choices use the robot’s observed layout. A tile on the planned
+  route can be reserved so relocation leaves the route clear.
+  The planner compares a route through the cleared tile with available
+  detours. It adds the move time and the relocation risk penalty for the
+  selected carefulness level. An equally scored detour takes priority. The timeline shows the
+  estimates and relocation destination.
+  After a failed attempt, the robot can pick a different destination or take
+  a detour. A destination observed occupied becomes eligible again when the
+  robot sees it clear. If an obstacle still blocks progress and no viable
+  route remains, the player reports a blockage.
+- A **Random obstacle tile** reserves a free slot, including door approaches.
+  Choose two or more outcomes from empty, chair, table, bin and cabinet.
+  Each run draws one equally likely outcome per tile. The saved choices stay
+  intact, and the run report records the resulting layout.
+- Use **Pick up door tools** in the player while the robot is on its starting
+  tile. The player and run report show inventory. Each run starts without tools.
+  Use **Use door tools** next to a perceived locked door. The result appears in
+  the timeline. Furniture pickup and fetch remain explicit NOT_IMPLEMENTED actions.
+- Fixed initial layouts and planner draws reproduce autonomous execution for
+  the printed-fire-indicator task.
   Search uses perceived and remembered objects, scans headings under smoke and
   stops after at most 512 autonomous steps. Timers stop on completion, pause,
   stop, task invalidation, disconnect or return to the builder.

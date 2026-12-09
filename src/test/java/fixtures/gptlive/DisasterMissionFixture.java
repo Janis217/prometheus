@@ -8,6 +8,29 @@ import ch.zhaw.prometheus.model.policy.PromptMessage;
 public final class DisasterMissionFixture {
     private DisasterMissionFixture() {}
     public static JsonElement extract(List<PromptMessage> messages) {
+        if (messages.getFirst().getContent().contains("Extract a disaster inspection mission draft")) {
+            var context = JsonParser.parseString(messages.getLast().getContent()).getAsJsonObject();
+            String message = context.get("operatorMessage").getAsString();
+            if (message.equals("Find this room's indicator.") && context.getAsJsonObject("selectedSimulationRoom")
+                    .get("containsPrintedFireIndicator").getAsBoolean()) return JsonParser.parseString("""
+                    {"objective":"Find printed fire indicator","target":"printed_fire_indicator","ready":"true"}
+                    """);
+            if (message.equals("Report the finding with a simulated photo.") && context.getAsJsonObject("previousDraft")
+                    .has("target")) return JsonParser.parseString("{\"evidence\":\"photo\"}");
+            if (message.equals("Use whatever speed seems right.")) return JsonParser.parseString("{\"speed\":\"ambiguous\"}");
+            if (message.equals("Use high speed, balanced thoroughness, high carefulness, allow tools for locked doors, and both avoid and try opening closed doors."))
+                return JsonParser.parseString("""
+                        {"speed":"high","thoroughness":"balanced","carefulness":"high",
+                         "skipLockedDoors":"false","avoidClosedDoors":"true","doors":"open_unlocked"}
+                        """);
+            if (message.equals("Also put out the fire.")) return JsonParser.parseString("{\"unsupportedAction\":\"extinguish fire\"}");
+            if (message.equals("Just search for the printed indicator.")) return JsonParser.parseString("{\"unsupportedAction\":null}");
+            if (message.equals("Avoid all closed doors.") && context.has("previousQuestion")
+                    && context.get("previousQuestion").getAsString().contains("avoid all closed doors"))
+                return JsonParser.parseString("{\"doors\":\"avoid_closed\"}");
+            if (message.equals("Bad extraction fixture")) return new JsonArray();
+            throw new IllegalArgumentException("Unscripted mission chat turn");
+        }
         if (messages.stream().noneMatch(message -> message.getContent().contains("Extract a disaster inspection mission")))
             return new JsonObject();
         String input = messages.stream().map(PromptMessage::getContent)

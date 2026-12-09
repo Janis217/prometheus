@@ -30,10 +30,20 @@ class SavedMissionDetailsTest {
     private JsonObject room() {
         return JsonParser.parseString("""
           {"format":"prometheus.room-scenario","version":1,"room":{"schemaVersion":1,"shape":"l_shaped",
-          "width":8,"height":8,"revision":3,"smoke":true,"robot":{"x":0,"y":1,"heading":3},"objects":[
+          "width":8,"height":8,"revision":13,"smoke":true,"robot":{"x":0,"y":1,"heading":3},"objects":[
           {"id":"object-1","type":"door","x":1,"y":0,"locked":true,"open":false},
           {"id":"object-2","type":"fire_picture","x":5,"y":0},
-          {"id":"object-3","type":"table","x":2,"y":2}]}}
+          {"id":"object-3","type":"table","x":2,"y":2},
+          {"id":"object-4","type":"fire_picture","x":1,"y":2,"candidatePositions":[{"x":1,"y":2},{"x":1,"y":3}]},
+          {"id":"object-5","type":"picture","x":2,"y":3},
+          {"id":"object-6","type":"window","x":3,"y":0},
+          {"id":"object-7","type":"wall","x":3,"y":3},
+          {"id":"object-8","type":"door","x":2,"y":1,"locked":false,"open":true},
+          {"id":"object-9","type":"door","x":3,"y":1,"locked":true,"open":false,"toolsCanOpen":true,"opensToward":"west"},
+          {"id":"object-10","type":"door","x":2,"y":4,"locked":false,"open":false,"randomizeOnStart":true,"opensToward":"east"},
+          {"id":"object-11","type":"bin","x":3,"y":4},
+          {"id":"object-12","type":"cabinet","x":1,"y":5},
+          {"id":"object-13","type":"random_obstacle","x":1,"y":4,"outcomes":["empty","bin","cabinet"]}]}}
           """).getAsJsonObject();
     }
     private SavedMissionDetails.Input details(JsonObject document) {
@@ -50,7 +60,7 @@ class SavedMissionDetailsTest {
         storage.toMap().values().forEach(value->assertTrue(value.toString().length()<=2048));
         var shorter=room();shorter.getAsJsonObject("room").getAsJsonArray("objects").remove(2);
         SavedMissionDetails.write(storage,details(shorter),5);
-        assertEquals(2,JsonParser.parseString(SavedMissionDetails.read(storage.toMap()).room().configuration()).getAsJsonObject().getAsJsonObject("room").getAsJsonArray("objects").size());
+        assertEquals(shorter,JsonParser.parseString(SavedMissionDetails.read(storage.toMap()).room().configuration()));
         SavedMissionDetails.clear(storage);assertNull(SavedMissionDetails.read(storage.toMap()));assertTrue(storage.toMap().isEmpty());
     }
     @Test void geometryCollisionsWrongTypesAndInvalidNamesAreRejectedBeforeWriting() {
@@ -62,6 +72,15 @@ class SavedMissionDetailsTest {
         assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(robotBad)));
         var bad=room();bad.getAsJsonObject("room").addProperty("smoke","true");
         var wrongType=bad;assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(wrongType)));
+        var invalidTools=room();
+        invalidTools.getAsJsonObject("room").getAsJsonArray("objects").get(8).getAsJsonObject().addProperty("toolsCanOpen","true");
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(invalidTools)));
+        var invalidRandomMode=room();
+        invalidRandomMode.getAsJsonObject("room").getAsJsonArray("objects").get(9).getAsJsonObject().addProperty("randomizeOnStart","true");
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(invalidRandomMode)));
+        var invalidSwing=room();
+        invalidSwing.getAsJsonObject("room").getAsJsonArray("objects").get(9).getAsJsonObject().addProperty("opensToward","up");
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(invalidSwing)));
         var collision=room();collision.getAsJsonObject("room").getAsJsonArray("objects").get(0).getAsJsonObject().addProperty("x",0);
         collision.getAsJsonObject("room").getAsJsonArray("objects").get(0).getAsJsonObject().addProperty("y",1);
         assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(collision)));
@@ -74,10 +93,57 @@ class SavedMissionDetailsTest {
         document.getAsJsonObject("room").addProperty("ready",true);
         document.getAsJsonObject("room").getAsJsonObject("robot").addProperty("credential","discard");
         assertEquals(room(),JsonParser.parseString(SavedMissionDetails.validateConfiguration(document.toString())));
-        var corner=room();var door=corner.getAsJsonObject("room").getAsJsonArray("objects").get(0).getAsJsonObject();
-        door.addProperty("x",3);door.addProperty("y",5);
-        assertDoesNotThrow(()->SavedMissionDetails.validateConfiguration(corner.toString()));
-        door.addProperty("x",2);
-        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validateConfiguration(corner.toString()));
+        var invalidWindow=room();
+        var window=invalidWindow.getAsJsonObject("room").getAsJsonArray("objects").get(5).getAsJsonObject();
+        window.addProperty("y",5);
+        assertDoesNotThrow(()->SavedMissionDetails.validateConfiguration(invalidWindow.toString()));
+        window.addProperty("x",2);
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validateConfiguration(invalidWindow.toString()));
+    }
+    @Test void firePictureCandidatesRejectConflictsAndInvalidPositions() {
+        for (String position : new String[]{"{\"x\":4,\"y\":4}", "{\"x\":1,\"y\":2}",
+                "{\"x\":2,\"y\":2}", "{\"x\":0,\"y\":1}", "{\"x\":1.5,\"y\":3}"}) {
+            var document=room();
+            var objects=document.getAsJsonObject("room").getAsJsonArray("objects");
+            objects.get(3).getAsJsonObject().getAsJsonArray("candidatePositions").add(JsonParser.parseString(position));
+            assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(document)));
+        }
+        var document=room();
+        var objects=document.getAsJsonObject("room").getAsJsonArray("objects");
+        objects.get(1).getAsJsonObject().add("candidatePositions",JsonParser.parseString("[{\"x\":5,\"y\":0},{\"x\":1,\"y\":3}]"));
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(document)));
+    }
+    @Test void rejectsInvalidRandomObstacleOutcomes() {
+        for (String outcomes : new String[]{"[\"empty\"]", "[\"empty\",\"empty\"]", "[\"empty\",\"door\"]", "[\"empty\",1]"}) {
+            var document=room();
+            var objects=document.getAsJsonObject("room").getAsJsonArray("objects");
+            objects.get(12).getAsJsonObject().add("outcomes",JsonParser.parseString(outcomes));
+            assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(document)));
+        }
+    }
+    @Test void scheduledMovesSurviveSaveAndReopenInOrder() {
+        var document=room();
+        var schedule=JsonParser.parseString("""
+            [{"objectId":"object-3","action":2,"x":0,"y":1},
+             {"objectId":"object-3","action":3,"x":3,"y":2}]
+            """);
+        document.getAsJsonObject("room").add("obstacleMoves",schedule);
+        var storage=new Storage();
+        SavedMissionDetails.write(storage,details(document),4);
+        var reopened=JsonParser.parseString(SavedMissionDetails.read(storage.toMap()).room().configuration());
+        assertEquals(document,reopened);
+    }
+    @Test void rejectsMalformedScheduledMoves() {
+        for (String schedule : new String[]{"null", "{}",
+                "[{\"objectId\":\"object-3\",\"action\":513,\"x\":3,\"y\":2}]",
+                "[{\"objectId\":\"object-3\",\"action\":1.5,\"x\":3,\"y\":2}]",
+                "[{\"objectId\":\"object-3\",\"action\":1,\"x\":4,\"y\":4}]",
+                "[{\"objectId\":\"object-2\",\"action\":1,\"x\":3,\"y\":2}]",
+                "[{\"objectId\":\"object-999\",\"action\":1,\"x\":3,\"y\":2}]",
+                "[{\"objectId\":\"object-3\",\"action\":1,\"x\":3,\"y\":2},{\"objectId\":\"object-3\",\"action\":1,\"x\":1,\"y\":2}]"}) {
+            var document=room();
+            document.getAsJsonObject("room").add("obstacleMoves",JsonParser.parseString(schedule));
+            assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(document)));
+        }
     }
 }

@@ -12,7 +12,13 @@
       <div class="player-heading"><div><h1 id="player-title"></h1><span id="player-room" class="room-preview-label"></span></div><span id="player-phase" class="badge">Ready</span></div>
       <div class="player-grid">
         <section class="panel"><div id="scene" class="scene" role="img" aria-label="Simulation room"></div><p id="pose" class="scene-caption"></p>
-          <div class="actions"><button class="primary" id="start" type="button">Start</button><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop</button></div>
+          <div class="actions"><button class="primary" id="start" type="button">Start</button><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop</button><button id="pick-up-tools" type="button" disabled>Pick up door tools</button></div>
+          <div id="tool-controls" class="actions" hidden><label>Nearby locked door <select id="tool-door"></select></label><button id="use-door-tools" type="button">Use door tools</button></div>
+          <div id="relocation-controls" class="actions" hidden>
+            <label>Nearby obstacle <select id="relocation-object"></select></label>
+            <label>Move to tile <select id="relocation-destination"></select></label>
+            <button id="relocate-obstacle" type="button">Move obstacle</button>
+          </div>
         </section>
         <section class="panel"><h2 class="output-title">Step-by-step output</h2><p id="empty-output" class="empty-output">Press Start to begin.</p><ol id="timeline" class="timeline" aria-label="Simulation steps"></ol><button id="export-run" type="button" hidden>Export run report</button></section>
       </div>

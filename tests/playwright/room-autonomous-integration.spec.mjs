@@ -13,6 +13,8 @@ test('form-defined task persists through scoped backend and runs autonomously wi
   let player;
   try{
     const scene=createRoom();place(scene,'door',1,0);place(scene,'fire_picture',5,0);
+    // Make the door the only exit so this fixture always exercises door opening.
+    place(scene,'wall',0,1);
     await page.goto('/valerian/rooms.html');
     await page.locator('[data-room="import"]').setInputFiles({name:'integration-room.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(scenarioDocument(scene)))});
     await expect(page.locator('[data-room="status"]')).toContainText('Room loaded');
@@ -54,7 +56,7 @@ test('form-defined task persists through scoped backend and runs autonomously wi
     const report=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
     expect(report.specification.room.location).toBe('Training room A');
     expect(report.missionRevision).toBe(mission.revision);expect(report.phase).toBe('completed');
-    expect(report.initialRoom.objects).toHaveLength(2);expect(report.events.at(-1).action).toBe('report_findings');
+    expect(report.initialRoom.objects).toHaveLength(3);expect(report.events.at(-1).action).toBe('report_findings');
     expect(report.initialRoom.objects[0].open).toBe(false);expect(report.finalState.objects[0].open).toBe(true);
     expect(report.events.every(event=>event.call.id===event.response.requestId)).toBe(true);
     await player.screenshot({path:'target/room-autonomous-integrated.png',fullPage:true});

@@ -15,7 +15,7 @@ async function openMission(id=null){
     location.assign(`cockpit.html?setup=mission&agentId=${encodeURIComponent(id)}`);
   }catch(error){message(error);}finally{busy=false;el('start-mission').disabled=false;}
 }
-// Mission setup stays in the full Valerian interface; room editing and playback use their own tabs.
+// The mission chat opens in the cockpit. Room editing and playback use their own tabs.
 el('start-mission').onclick=()=>void openMission();
 el('access-form').onsubmit=event=>{
   event.preventDefault();accessCode=el('access-code').value.trim();if(!accessCode)return;
