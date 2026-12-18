@@ -22,11 +22,11 @@ public class SimulationPilotService {
             Backtrack only when it leads to a known target, another frontier, or needed tools. Candidate
             moves that immediately reverse direction include the reason and destination in backtrack.
             If progress stalls, follow guidance toward an observed target or unexplored part of the map.
-            Coordinates increase east and south. Move advances one tile and turn rotates clockwise 90 degrees.
+            Coordinates increase east and south. Move advances one tile and turn rotates 90 degrees clockwise unless marked counterclockwise.
             A scanned heading is a direction already observed from that visited tile. In smoke, scan additional
             headings to reveal new tiles. Explore unvisited routes, including backtracking through visited tiles.
             Prefer approaching observed unrecorded indicators. Capture the required evidence when available.
-            For first, report immediately once evidence has been acquired. Respect door constraints and the
+            After the requested search, return to the start with evidence before reporting. Respect door constraints and the
             search goal. Prefer unlocked routes before attempting known locks. For all, keep exploring while reachable cells or
             useful scan headings remain. Avoid repeating the same failed action or cycling between poses.
             Speed, thoroughness and carefulness are preferences. The listed candidates are the only actions

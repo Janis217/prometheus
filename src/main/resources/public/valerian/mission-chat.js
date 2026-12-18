@@ -1,8 +1,8 @@
-import { mountMissionRoomPicker } from './mission-rooms.js';
+import { mountMissionRoomPicker } from './mission-rooms.js?v=icons-7';
 
 const draftLabels={objective:'Objective',target:'Target',searchGoal:'Search goal',evidence:'Evidence',doors:'Door policy',
   speed:'Speed',thoroughness:'Thoroughness',carefulness:'Carefulness',avoidClosedDoors:'Avoid closed doors',
-  skipLockedDoors:'Skip locked doors',stepLimit:'Step limit'};
+  skipLockedDoors:'Skip locked doors',stepLimit:'Step limit',finish:'After search'};
 
 function renderDetails(list,values){
   list.replaceChildren();
@@ -115,7 +115,7 @@ export function mountMissionChat(root,{getSavedMission,submit,save}){
         if(ready){
           const {intent,simulationOptions:options}=ready;
           review.querySelector('[data-review-room]').textContent=`${ready.name} · ${ready.room.name}, revision ${ready.room.revision}`;
-          renderDetails(review.querySelector('dl'),{objective:intent.objective,target:'Printed fire indicator',
+          renderDetails(review.querySelector('dl'),{objective:intent.objective,target:'Printed fire indicator',finish:'Return to the entry point with evidence before reporting',
             ...intent.preferences,...intent.hardConstraints,...options,
             searchGoal:options.searchGoal==='first'?'First indicator':'All reachable indicators',
             evidence:options.evidence==='photo'?'Simulated photo':'Observation only',

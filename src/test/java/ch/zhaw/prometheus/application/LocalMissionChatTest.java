@@ -16,8 +16,17 @@ class LocalMissionChatTest {
                 Map.of("thoroughness", "high", "carefulness", "high"));
         assertFalse(defaults.has("thoroughness"));
         assertFalse(defaults.has("carefulness"));
-        assertEquals("balanced", defaults.get("speed").getAsString());
+        assertEquals("high", defaults.get("speed").getAsString());
         assertEquals("true", defaults.get("skipLockedDoors").getAsString());
+    }
+
+    @Test void returnToEntryIsPartOfTheSearchAndDoesNotMaskOtherActions() {
+        var search = LocalMissionChat.extract("Find the fire image and then return to the starting location.", Map.of());
+        assertEquals("printed_fire_indicator", search.get("target").getAsString());
+        assertTrue(search.get("unsupportedAction").isJsonNull());
+        assertTrue(LocalMissionChat.extract("Return to your starting position.", Map.of("searchGoal", "all")).isEmpty());
+        assertTrue(LocalMissionChat.extract("Find the fire picture. Return to the entrance and open a window.", Map.of())
+                .get("unsupportedAction").isJsonPrimitive());
     }
 
     @Test void surfacesUnsupportedClausesAlongsideSupportedSearch() {

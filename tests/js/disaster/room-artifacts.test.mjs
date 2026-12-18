@@ -135,7 +135,7 @@ test('browser drafts are isolated by mission instance and fail clearly without s
 });
 
 test('run exports retain immutable initial layout, final state and perception/action outcomes',()=>{
-  const room=createRoom();place(room,'door',1,0);place(room,'chair',0,1);place(room,'fire_picture',5,0);
+  const room=createRoom();place(room,'door',1,0);place(room,'wall',0,1);place(room,'fire_picture',5,0);
   const spec={task:'inspect_room_for_printed_fire_indicator',specificationStatus:'reviewable',missionRevision:4};
   const run=startSimulation(room,spec);
   const ongoing=runDocument(run,{paused:true});assert.equal(ongoing.paused,true);assert.equal(ongoing.finished,false);

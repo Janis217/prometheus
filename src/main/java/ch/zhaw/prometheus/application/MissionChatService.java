@@ -46,7 +46,9 @@ public class MissionChatService {
             to find the room's indicator and the room summary establishes the target.
             A room alone does not establish the operator's objective. Preserve other requested objectives
             and targets in plain language so unsupported requests can receive feedback.
-            Use unsupportedAction for explicit requests beyond searching and observing or photographing printed indicators,
+            Returning to the starting position or entry after collecting evidence is automatic and supported.
+            For a request to return after the search, preserve the search settings and do not flag the return as unsupported.
+            Use unsupportedAction for explicit requests beyond the supported search, evidence capture and return to entry,
             even if they also ask for a supported search. Clear it if the operator replaces that request with a supported one.
             Other fields: searchGoal (first/all), evidence (photo/observation), doors (avoid_closed/open_unlocked),
             speed, thoroughness, carefulness (low/balanced/high),

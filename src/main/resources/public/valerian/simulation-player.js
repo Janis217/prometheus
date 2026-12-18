@@ -1,8 +1,10 @@
-import {inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from './room-simulation.js?v=pilot-5';
-import {fireCandidateAt,isRelocatableObstacle} from './room-world.js?v=pilot-5';
-import {parseScenario,runDocument} from './room-artifacts.js?v=pilot-5';
-import {taskSpecification} from './task-specification.js?v=pilot-5';
-import {directionNames,doorToolKitId,formatActionCall} from './simulation-actions.js?v=pilot-5';
+import {roomIcon,drawRoomIcon} from './room-icons.js?v=icons-7';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=icons-7';
+import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from './room-simulation.js?v=icons-7';
+import {fireCandidateAt,isRelocatableObstacle} from './room-world.js?v=icons-7';
+import {parseScenario,runDocument} from './room-artifacts.js?v=icons-7';
+import {taskSpecification} from './task-specification.js?v=icons-7';
+import {directionNames,doorToolKitId,formatActionCall} from './simulation-actions.js?v=icons-7';
 
 const el=id=>document.getElementById(id),accessKey='prometheus.valerian.accessCode';
 const agentId=new URL(location.href).searchParams.get('mission');
@@ -11,8 +13,8 @@ try{accessCode=sessionStorage.getItem(accessKey)||'';}catch{/* The player can as
 let starting=false;
 let pilotRequest=null;
 let renderedRun=null;
-const symbols={door:'D',window:'W',fire_picture:'F',picture:'P',chair:'C',table:'T',bin:'B',cabinet:'▣',wall:'■',random_obstacle:'?'},directions=['↑','→','↓','←'];
 window.opener=null;
+el('map-legend').innerHTML=mapLegend;
 function stopTimer(){if(timer!==null){clearInterval(timer);timer=null;}pilotRequest?.abort();pilotRequest=null;}
 function fail(text){stopTimer();valid=false;if(run?.phase==='running')run.phase='invalidated';el('player-status').textContent=text;el('reload-mission').hidden=false;render();}
 async function fetchReview(){
@@ -33,7 +35,7 @@ function validate(review){
 }
 function signature(review){const mission=JSON.parse(review.mission);return JSON.stringify([mission.revision,review.aiSimulation===true,mission.simulationOnly===true,mission.approvalState==='blocked',mission.missingInformation,review.savedMission]);}
 async function load(){
-  const generation=++version;stopTimer();valid=false;run=null;el('player').hidden=true;el('reload-mission').hidden=true;
+  const generation=++version;stopTimer();valid=false;run=null;el('robot-map').replaceChildren();el('player').hidden=true;el('reload-mission').hidden=true;
   el('player-status').textContent='Loading saved mission…';
   if(!agentId){fail('Open a saved mission and click Run simulation first.');return;}
   if(!accessCode){el('player-access').hidden=false;el('player-status').textContent='Enter your access code to load this mission.';return;}
@@ -59,7 +61,7 @@ function nextStep(step){
 }
 function routeDetails(event,open){
   const {selected,alternatives,reason,replan,carefulness}=event.decision;
-  const labels={evidence:'Reach the observed target',explore:'Explore more of the room',tools:'Approach a lock with tools',relocate:'Relocate an obstacle'};
+  const labels={return:'Return to entry',evidence:'Reach the observed target',explore:'Explore more of the room',tools:'Approach a lock with tools',relocate:'Relocate an obstacle'};
   const explanations={lowest_estimate:'Lowest time estimate.',near_tie:'Selected from routes within one estimated unit of the best.',
     retained_choice:'Kept the previous viable choice at this tile.',no_route:'No viable known route.'};
   const details=document.createElement('details'),summary=document.createElement('summary');
@@ -111,26 +113,29 @@ function renderRelocation(){
 }
 function render(){
   const world=run?.room||initialRoom;
+  renderRobotMap(el('robot-map'),valid?robotMapSnapshot(run):null);
   if(world){
-    const visible=run?visibleCells(world):null;el('scene').style.gridTemplateColumns=`repeat(${world.width},minmax(0,1fr))`;el('scene').replaceChildren();
+    const visible=run?new Set(run.events.at(-1)?.perceptionAfter.visible):null;el('scene').style.gridTemplateColumns=`repeat(${world.width},minmax(0,1fr))`;el('scene').replaceChildren();
     for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
       const cell=document.createElement('span'),object=world.objects.find(o=>o.x===x&&o.y===y),robot=world.robot.x===x&&world.robot.y===y;
       const candidate=!run&&fireCandidateAt(world,x,y);
-      cell.className=`cell${visible?.has(`${x},${y}`)?' seen':''}${robot?' robot':''}`;cell.dataset.x=x;cell.dataset.y=y;
-      cell.style.visibility=inside(world,x,y)?'visible':'hidden';cell.textContent=robot?directions[world.robot.heading]:candidate?'F?':symbols[object?.type]||'';
+      cell.className=`cell${visible?.has(`${x},${y}`)?' seen':run?.known.includes(`${x},${y}`)?' remembered':''}${robot?' robot':''}`;cell.dataset.x=x;cell.dataset.y=y;
+      cell.style.visibility=inside(world,x,y)?'visible':'hidden';
+      drawRoomIcon(cell,roomIcon(object,candidate),robot?world.robot.heading:null);
       const doorState=object?.type!=='door'?'':object.randomizeOnStart?', random at run start'
         :`, ${object.locked?'locked':'unlocked'}, ${object.open?'open':'closed'}`;
       const swing=object?.opensToward?`, opens toward ${object.opensToward}`:'';
       const randomTile=object?.type==='random_obstacle'?`Random obstacle tile, possible outcomes ${object.outcomes.join(', ')}`:null;
       const damage=run?.damage.objects[object?.id]?', damaged':'';
-      cell.title=`(${x}, ${y}) ${robot?'Robot':candidate?'Fire picture candidate':randomTile??(object?.type?.replaceAll('_',' ')||'Empty')}${doorState}${swing}${damage}${run?`, ${visible.has(`${x},${y}`)?'visible':'overview only'}`:''}`;
+      cell.title=`(${x}, ${y}) ${robot?'Robot facing '+directionNames[world.robot.heading]+(object?.type==='door'?' on door':''):candidate?'Fire picture candidate':randomTile??(object?.type?.replaceAll('_',' ')||'Empty')}${doorState}${swing}${damage}${run?`, ${visible.has(`${x},${y}`)?'visible':run.known.includes(`${x},${y}`)?'mapped earlier':'overview only'}`:''}`;
+      cell.setAttribute('role','img');cell.setAttribute('aria-label',cell.title);
       el('scene').append(cell);
     }
-    el('pose').textContent=run?`Robot (${world.robot.x}, ${world.robot.y}) · ${run.currentAction.replaceAll('_',' ')} · Door tools: ${run.inventory.doorTools?'carried':'at start'}${run.damage.robot?` · Robot damage: ${run.damage.robot}`:''}`
-      :world.objects.some(object=>object.candidatePositions)?'Saved starting layout. F? marks possible fire picture positions.':'Saved starting layout';
+    el('pose').textContent=run?`Robot (${world.robot.x}, ${world.robot.y}) · ${run.currentAction==='turn'?run.events.at(-1).reason:run.currentAction.replaceAll('_',' ')} · Door tools: ${run.inventory.doorTools?'carried':'at start'}${run.damage.robot?` · Robot damage: ${run.damage.robot}`:''}`
+      :world.objects.some(object=>object.candidatePositions)?'Saved starting layout. A flame with a question mark shows a possible fire picture position.':'Saved starting layout';
   }
   const active=run?.phase==='running';
-  const phases={running:timer===null?'Paused':'Running',completed:'Completed',partial:'Partial results',blocked:'Blocked',failed:'Failed',not_found:'No finding',stopped:'Stopped',invalidated:'Mission changed'};
+  const phases={running:timer===null?'Paused':run?.returning?'Returning to entry':'Running',completed:'Completed',partial:'Partial results',blocked:'Blocked',failed:'Failed',not_found:'No finding',stopped:'Stopped',invalidated:'Mission changed'};
   el('player-phase').textContent=run?phases[run.phase]||run.phase:valid?'Ready':'Unavailable';
   el('start').disabled=!valid||active||starting;el('start').textContent=run&&!active?'Start again':'Start';el('pause').disabled=!active;el('pause').textContent=active&&timer===null?'Resume':'Pause';el('stop').disabled=!active;
   const useTools=active&&run.specification.intent?.hardConstraints?.skipLockedDoors!==true;
@@ -174,7 +179,7 @@ async function pilotTick(){
   el('player-status').textContent='AI pilot is choosing the next action…';
   try{
     const input=simulationPilotTurn(run);
-    const consultModel=input.candidates.length>1||run.autonomousSteps%8===0;
+    const consultModel=input.candidates.length>1||(!run.returning&&run.autonomousSteps%8===0);
     let choice=0;
     if(consultModel){
       const response=await fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{

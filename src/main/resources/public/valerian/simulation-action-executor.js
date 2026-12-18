@@ -1,5 +1,5 @@
-import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=pilot-5';
-import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=pilot-5';
+import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=icons-7';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=icons-7';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);
@@ -91,8 +91,10 @@ const functions={
   turn(run,p){
     const robot=run.room.robot;
     if(p.fromHeading!==directionNames[robot.heading])return blocked('POSE_CHANGED','Robot heading changed after the action was planned.');
-    if(p.direction!=='clockwise'||p.angleDegrees!==90||p.toHeading!==directionNames[(robot.heading+1)%4])return invalid('Turn requires a clockwise 90-degree rotation.');
-    robot.heading=(robot.heading+1)%4;return ok('Turned clockwise.',{heading:directionNames[robot.heading],angleDegrees:90});
+    const next=(robot.heading+(p.direction==='counterclockwise'?3:1))%4;
+    if(!['clockwise','counterclockwise'].includes(p.direction)||p.angleDegrees!==90||p.toHeading!==directionNames[next])
+      return invalid('Turn requires a left or right 90-degree rotation.');
+    robot.heading=next;return ok(`Turned ${p.direction==='clockwise'?'right':'left'}.`,{heading:directionNames[robot.heading],angleDegrees:90});
   },
   open_door(run,p){return openDoor(run,p,false);},
   use_door_tools(run,p){return openDoor(run,p,true);},
@@ -157,8 +159,11 @@ const functions={
       ||!sameData(p.findings,findingParameters(run))||typeof p.partial!=='boolean'
       ||p.coverage!==coverage||p.partial!==partial)return invalid('Report parameters must match captured findings and actual search coverage.');
     if(!run.confirmed.length)return outcome('failed','NO_FINDINGS','No fire-indicator evidence captured.',{},true);
+    if(!samePosition(run.room.robot,run.specification.room.configuration.robot))
+      return blocked('RETURN_REQUIRED','Return to the entry point before reporting completion.');
     run.phase=partial?'partial':'completed';
     let message=run.specification.simulationOptions.evidence==='photo'?'Reported simulated photographic evidence.':'Reported simulated observations; no photos captured.';
+    message+=` At entry point (${run.room.robot.x}, ${run.room.robot.y}).`;
     if(partial)message+=' Search ended with limited coverage; partial results.';
     if(partial&&run.scanCoverageLimited)message+=' Some smoke scan headings were unchecked.';
     if(partial&&run.skippedLockedDoors.length)message+=' Locked doors were skipped by mission policy.';
@@ -176,10 +181,14 @@ const functions={
       door_policy:['DOOR_POLICY','Search limited by mission policy with closed doors avoided. No completion claimed.'],
       relocation_blocked:['RELOCATION_BLOCKED','An obstacle still blocks the route. No viable relocation or detour remains.'],
     };
-    if(!['operator_requested','step_limit'].includes(p.reason)&&!Object.hasOwn(terminal,p.reason))return invalid('Unknown stop reason.');
+    if(!(p.reason==='return_blocked'&&run.returning&&run.confirmed.length)&&!['operator_requested','step_limit'].includes(p.reason)&&!Object.hasOwn(terminal,p.reason))return invalid('Unknown stop reason.');
     let code='OPERATOR_STOP',message='Operator stopped the simulation.';run.phase='stopped';
-    if(p.reason==='step_limit'){
+    if(p.reason==='return_blocked'&&run.returning&&run.confirmed.length){
+      code='RETURN_BLOCKED';run.phase='partial';message='Cannot return to the entry point. Evidence retained.';
+    }else if(p.reason==='step_limit'){
       code='STEP_LIMIT';run.phase=run.confirmed.length?'partial':'blocked';message=`Autonomous step limit (${run.specification.simulationOptions.stepLimit}) reached; partial results: ${run.confirmed.length} findings. No completion claimed.`;
+      if(run.confirmed.length&&!samePosition(run.room.robot,run.specification.room.configuration.robot))
+        message+=' The robot did not reach the entry point before the step limit.';
     }else if(p.reason!=='operator_requested'){
       run.phase=p.reason==='search_exhausted'?'not_found':'blocked';
       [code,message]=terminal[p.reason];

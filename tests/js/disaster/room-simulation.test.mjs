@@ -19,7 +19,8 @@ test('AI pilot views are identical for different hidden layouts and exclude hidd
 });
 
 test('AI pilot remembers both directions of a loop and offers a route to unexplored space',()=>{
-  const run=startSimulation(createRoom(),specification);
+  const room=createRoom();place(room,'wall',2,1);
+  const run=startSimulation(room,specification);
   simulationPilotTurn(run);
   for(const action of ['move','turn','turn','move','turn','turn','move','turn','turn','move','turn','turn'])
     applyPilotChoice(run,{action});
@@ -50,7 +51,7 @@ test('AI pilot keeps objects beyond its current view and backtracks only toward 
     simulationPilotTurn(run);
     for(const action of ['move','turn','turn'])applyPilotChoice(run,{action});
     const move=simulationPilotTurn(run).candidates.find(choice=>choice.action==='move');
-    if(deadEnd)assert.deepEqual(move.backtrack,{strategy:'explore',goal:{x:0,y:1}});
+    if(deadEnd)assert.deepEqual(move.backtrack,{strategy:'explore',goal:{x:0,y:2}});
     else assert.equal(move,undefined);
   }
 });
@@ -292,8 +293,8 @@ test('a known open detour beats a shorter path through several closed doors',()=
   for(let step=0;step<40&&run.phase==='running';step++)stepSimulation(run);
   assert.equal(run.phase,'completed');
   assert.equal(run.events.some(event=>event.action==='open_door'),false);
-  assert.equal(run.events.filter(event=>event.action==='move').length,6);
-  assert.equal(run.events.filter(event=>event.action==='turn').length,4);
+  assert.equal(run.events.filter(event=>event.action==='move').length,12);
+  assert.equal(run.events.filter(event=>event.action==='turn').length,5);
 });
 
 test('relocation competes with detours in an open room and at a doorway',()=>{
@@ -302,16 +303,19 @@ test('relocation competes with detours in an open room and at a doorway',()=>{
       const room=createRoom();place(room,type,1,0);
       if(doorway)place(room,'door',2,0,{open:true});
       place(room,'fire_picture',5,0);
-      const run=startSimulation(room,specification,{random:()=>0});
+      const run=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced'}}},{random:()=>0});
+      // Compare both routes with the same prior survey, including behind tall furniture.
+      run.known=Array.from({length:36},(_,i)=>`${i%6},${Math.floor(i/6)}`);
+      run.observedObjects=structuredClone(room.objects);
       const first=stepSimulation(run),decision=first.decision;
       if(type===light){
         assert.equal(first.action,'relocate_obstacle');
         assert.deepEqual(first.call.parameters.destination,{x:1,y:1});
         assert.equal(decision.selected.time,6);
-        assert.equal(decision.alternatives.find(route=>route.strategy==='evidence').time,10);
+        assert.equal(decision.alternatives.find(route=>route.strategy==='evidence').time,8);
       }else{
         assert.equal(first.action,'turn');
-        assert.equal(decision.selected.time,10);
+        assert.equal(decision.selected.time,8);
         assert.ok(decision.alternatives.some(route=>route.strategy==='relocate'&&route.time===14&&route.risk===4));
       }
       for(let step=0;step<40&&run.phase==='running';step++)stepSimulation(run);
@@ -325,14 +329,14 @@ test('a contested destination changes the next plan and becomes eligible when ob
   const room=createRoom();place(room,'robot',0,1);place(room,'bin',1,1);place(room,'wall',0,2);
   place(room,'chair',4,4);place(room,'fire_picture',5,1);
   room.obstacleMoves=[{action:1,objectId:room.objects[2].id,x:1,y:0},{action:2,objectId:room.objects[2].id,x:4,y:4}];
-  const run=startSimulation(room,specification,{random:()=>0});
+  const run=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced'}}},{random:()=>0});
   const failed=stepSimulation(run);
   assert.equal(failed.response.code,'DESTINATION_OCCUPIED');assert.deepEqual(failed.call.parameters.destination,{x:1,y:0});
   assert.deepEqual(relocationDestinations(run,room.objects[0].id),[{x:2,y:1}]);
   const alternative=stepSimulation(run);
   assert.equal(alternative.success,true);assert.deepEqual(alternative.call.parameters.destination,{x:2,y:1});
   assert.equal(alternative.decision.replan.feedback,'DESTINATION_OCCUPIED');
-  const later=startSimulation(room,specification,{random:()=>0});
+  const later=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced'}}},{random:()=>0});
   stepSimulation(later);act(later,'observe');
   assert.ok(relocationDestinations(later,room.objects[0].id).some(tile=>tile.x===1&&tile.y===0));
   assert.deepEqual(later.failedRelocations,[]);
@@ -340,7 +344,7 @@ test('a contested destination changes the next plan and becomes eligible when ob
 
 test('a stale target position triggers a route based on the new observation',()=>{
   const room=createRoom();place(room,'bin',1,0);place(room,'fire_picture',5,0);
-  const run=startSimulation(room,specification,{random:()=>0,beforeAction:({request,world})=>{
+  const run=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced'}}},{random:()=>0,beforeAction:({request,world})=>{
     if(request.function==='relocate_obstacle')world.objects[0].y=1;
   }});
   assert.equal(stepSimulation(run).response.code,'TARGET_MOVED');
@@ -353,7 +357,7 @@ test('a stale target position triggers a route based on the new observation',()=
 test('a lost relocation destination can make a detour cheaper than another move',()=>{
   const room=createRoom();place(room,'bin',1,0);place(room,'fire_picture',5,0);place(room,'chair',4,4);
   room.obstacleMoves=[{action:1,objectId:room.objects[2].id,x:1,y:1}];
-  const run=startSimulation(room,specification,{random:()=>0});
+  const run=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced'}}},{random:()=>0});
   assert.equal(stepSimulation(run).response.code,'DESTINATION_OCCUPIED');
   const detour=stepSimulation(run);
   assert.equal(detour.decision.selected.strategy,'evidence');
@@ -368,6 +372,8 @@ test('immovable obstacles and unconfirmed repeated failures lead to bounded bloc
       status:'blocked',code:'DESTINATION_OCCUPIED',message:'Obstructed destination.',retryable:true,
     }:null:null;
     const run=startSimulation(room,specification,{random:()=>0,beforeAction});
+    // The robot has already seen a free space beside the cabinet.
+    if(type==='cabinet')run.known.push('1,1');
     const failure=stepSimulation(run);
     assert.equal(failure.response.code,type==='cabinet'?'OBSTACLE_IMMOVABLE':'DESTINATION_OCCUPIED');
     const stopped=stepSimulation(run);
@@ -379,31 +385,31 @@ test('immovable obstacles and unconfirmed repeated failures lead to bounded bloc
 });
 
 test('a clearly faster frontier keeps the current heading without a draw',()=>{
-  const room=createRoom();place(room,'robot',2,2);
-  place(room,'table',2,3);
+  const room=createRoom();place(room,'wall',1,1);
+  place(room,'table',0,1);
   const run=startSimulation(room,specification,{random:()=>assert.fail('A clear winner needs no draw.')});
   assert.equal(stepSimulation(run).call.parameters.direction,'east');
-  assert.deepEqual(run.room.robot,{x:3,y:2,heading:1});
+  assert.deepEqual(run.room.robot,{x:1,y:0,heading:1});
 });
 
 test('controlled near-tie draws vary routes, preserve a turn choice and reproduce traces',()=>{
-  const room=createRoom();place(room,'robot',2,2);
-  const options={...specification,simulationOptions:{version:1,searchGoal:'all',evidence:'photo',doors:'open_unlocked',stepLimit:6}};
+  const room=createRoom();place(room,'wall',1,1);
+  const options={...specification,intent:{preferences:{speed:'balanced'}},simulationOptions:{version:1,searchGoal:'all',evidence:'photo',doors:'open_unlocked',stepLimit:6}};
   function execute(draw){
     let draws=0;
     const run=startSimulation(room,options,{random:()=>{draws++;return draw;}});
     stepSimulation(run);stepSimulation(run);
     if(draw===0.99)assert.equal(draws,1);
     while(run.phase==='running')stepSimulation(run);
-    assert.equal(run.autonomousSteps,6);
-    assert.equal(run.events.at(-1).response.code,'STEP_LIMIT');
+    assert.equal(run.autonomousSteps,draw===0?5:6);
+    assert.equal(run.events.at(-1).response.code,'SEARCH_EXHAUSTED');
     return run.events;
   }
   const east=execute(0),south=execute(0.99);
   assert.deepEqual(execute(0),east);
   assert.deepEqual(execute(0.99),south);
-  assert.deepEqual(east[1].pose,{x:4,y:2,heading:1});
-  assert.deepEqual(south[1].pose,{x:2,y:3,heading:2});
+  assert.deepEqual(east[1].pose,{x:2,y:0,heading:1});
+  assert.deepEqual(south[1].pose,{x:0,y:1,heading:2});
 });
 
 test('the planner compares exploration with a return to the start for tools',()=>{
@@ -541,4 +547,116 @@ test('first-goal stops after exactly one finding even with two adjacent pictures
   const run=startSimulation(room,specification);
   for(let i=0;i<5&&run.phase==='running';i++)stepSimulation(run);
   assert.equal(run.phase,'completed');assert.equal(run.photographed.length,1);
+});
+
+test('both pilots clear an empty room by sight without walking its floor',()=>{
+  const run=startSimulation(createRoom(),specification);
+  const {observation,candidates}=simulationPilotTurn(run);
+  assert.equal(observation.map.observedCells.length,36);
+  assert.deepEqual(observation.map.visitedCells,['0,0']);
+  assert.deepEqual(candidates,[{action:'stop',reason:'search_exhausted'}]);
+  assert.equal(stepSimulation(run).response.code,'SEARCH_EXHAUSTED');
+});
+
+test('both pilots turn away from a fully visible hallway to search around a corner',()=>{
+  const room=createRoom();
+  for(let x=1;x<room.width;x++)place(room,'wall',x,1);
+  place(room,'fire_picture',5,2);
+  const run=startSimulation(room,specification);
+  const {observation,candidates}=simulationPilotTurn(run);
+  assert.ok(observation.visible.includes('5,0'));
+  assert.ok(!observation.visible.includes('5,2'));
+  assert.deepEqual(candidates,[{action:'turn'}]);
+  assert.equal(observation.guidance.goal.x,0);
+  assert.equal(stepSimulation(run).action,'turn');
+  while(run.phase==='running'&&run.events.length<20)stepSimulation(run);
+  assert.equal(run.confirmed.length,1);
+  assert.ok(!run.visited.includes('1,0'));
+});
+
+test('both pilots return to a custom entry after first or all requested findings',()=>{
+  for(const pilot of [false,true])for(const searchGoal of ['first','all']){
+    const room=createRoom();place(room,'robot',1,2);
+    place(room,'fire_picture',5,5);place(room,'fire_picture',3,2);
+    const run=startSimulation(room,{...specification,simulationOptions:{
+      version:1,searchGoal,evidence:pilot?'observation':'photo',doors:'open_unlocked',stepLimit:64}});
+    for(let i=0;i<64&&run.phase==='running';i++){
+      if(pilot){
+        const {observation,candidates}=simulationPilotTurn(run);
+        applyPilotChoice(run,candidates[observation.guidance?.choice??0]);
+      }else stepSimulation(run);
+    }
+    assert.equal(run.phase,'completed');
+    assert.equal(run.confirmed[0],room.objects[1].id);
+    assert.equal(run.confirmed.length,searchGoal==='first'?1:2);
+    assert.deepEqual([run.room.robot.x,run.room.robot.y],[1,2]);
+    assert.equal(run.events.at(-1).action,'report_findings');
+    if(searchGoal==='first')assert.equal(run.events.filter(e=>e.action==='move').length,2);
+  }
+});
+
+test('return failure or a step limit retains evidence without claiming completion',()=>{
+  for(const blocked of [true,false]){
+    const room=createRoom();place(room,'fire_picture',2,0);
+    if(blocked){
+      place(room,'chair',0,2);place(room,'wall',0,1);
+      room.obstacleMoves=[{action:2,objectId:room.objects[1].id,x:0,y:0}];
+    }
+    const run=startSimulation(room,{...specification,simulationOptions:{
+      version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:blocked?32:3}});
+    for(let i=0;i<34&&run.phase==='running';i++)stepSimulation(run);
+    assert.equal(run.phase,'partial');
+    assert.equal(run.events.at(-1).response.code,blocked?'RETURN_BLOCKED':'STEP_LIMIT');
+    assert.equal(run.photographed.length,1);
+  }
+});
+
+test('human eye level clears low furniture but tall cabinets hide evidence',()=>{
+  for(const type of ['chair','table','bin','cabinet']){
+    const room=createRoom();place(room,type,1,0);place(room,'fire_picture',3,0);
+    const run=startSimulation(room,specification);
+    assert.equal(simulationPilotTurn(run).observation.unrecordedIndicators.length,type==='cabinet'?0:1);
+    assert.equal(act(run,'move').response.code,'OBSTACLE_BLOCKED');
+  }
+});
+
+test('default travel uses high speed and preserves explicit speed settings',()=>{
+  for(const [speed,seconds] of [[undefined,0.5],['low',2],['balanced',1],['high',0.5]]){
+    const room=createRoom();place(room,'fire_picture',2,0);
+    const run=startSimulation(room,{...specification,intent:{preferences:{speed}}});
+    assert.equal(stepSimulation(run).durationSeconds,seconds);
+  }
+});
+
+test('both pilots take a single left turn to face a target and retain earlier views',()=>{
+  for(const pilot of [false,true]){
+    const room=createRoom();place(room,'robot',2,3);place(room,'fire_picture',2,0);
+    const run=startSimulation(room,specification);
+    const view=simulationPilotTurn(run);
+    assert.ok(view.observation.visible.includes('5,5'));
+    assert.ok(!view.observation.visible.includes('0,0'));
+    const turn=pilot?applyPilotChoice(run,view.candidates[0]):stepSimulation(run);
+    assert.equal(turn.call.parameters.direction,'counterclockwise');
+    assert.equal(turn.pose.heading,0);
+    assert.ok(!turn.perceptionAfter.visible.includes('5,5'));
+    assert.ok(run.known.includes('5,5'));
+    assert.ok(turn.perceptionAfter.visible.includes('0,0'));
+    assert.equal(stepSimulation(run).action,'move');
+  }
+});
+
+test('both pilots leave a two-door entry without touring its four floor tiles',()=>{
+  for(const pilot of [false,true])for(const smoke of [false,true]){
+    const room=createRoom();room.smoke=smoke;
+    place(room,'door',2,0);place(room,'wall',2,1);
+    place(room,'wall',0,2);place(room,'door',1,2);
+    const run=startSimulation(room,specification,{random:()=>0});
+    for(let i=0;i<10&&!run.events.some(e=>e.action==='open_door');i++){
+      if(pilot)applyPilotChoice(run,simulationPilotTurn(run).candidates[0]);
+      else stepSimulation(run);
+    }
+    assert.equal(run.events.at(-1).action,'open_door');
+    assert.ok(run.events.at(-1).success);
+    assert.ok(run.events.filter(e=>e.action==='move').length<=(smoke?2:1));
+  }
 });

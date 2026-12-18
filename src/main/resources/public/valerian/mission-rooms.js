@@ -1,7 +1,8 @@
-import {listLibraryRooms,loadLibraryRoom} from './room-library.js';
-import {parseScenario,scenarioDocument} from './room-artifacts.js';
-import {inside,simulationOptions} from './room-simulation.js';
-import {fireCandidateAt} from './room-world.js';
+import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=icons-7';
+import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=icons-7';
+import {parseScenario,scenarioDocument} from './room-artifacts.js?v=icons-7';
+import {inside,simulationOptions} from './room-simulation.js?v=icons-7';
+import {fireCandidateAt} from './room-world.js?v=icons-7';
 
 export function savedRoomSelection(storage,id,revision){
   const saved=loadLibraryRoom(storage,id,revision);
@@ -23,21 +24,25 @@ export function renderRoomPreview(root,selected){
   title.textContent=`${selected.name} · room revision ${selected.revision} · ${room.shape.replaceAll('_',' ')} · smoke ${room.smoke?'on':'off'} · robot facing ${['north','east','south','west'][room.robot.heading]}`;
   const grid=document.createElement('div');grid.setAttribute('aria-label','Selected room preview');
   grid.style.cssText=`display:grid;grid-template-columns:repeat(${room.width},minmax(0,1fr));gap:3px;max-width:24rem;margin-bottom:1rem`;
-  const symbols={door:'D',window:'W',picture:'P',fire_picture:'F',chair:'C',table:'T',bin:'B',cabinet:'▣',wall:'■',random_obstacle:'?'};
   for(let y=0;y<room.height;y++)for(let x=0;x<room.width;x++){
     const cell=document.createElement('span');
     const object=room.objects.find(o=>o.x===x&&o.y===y),robot=room.robot.x===x&&room.robot.y===y;
     const candidate=!object&&fireCandidateAt(room,x,y);
-    cell.style.cssText='aspect-ratio:1;display:grid;place-items:center;border:1px solid #9aadb8;border-radius:3px;background:#edf4fa;color:#192c36';
+    cell.style.cssText='position:relative;min-width:0;aspect-ratio:1;display:grid;place-items:center;border:1px solid #9aadb8;border-radius:3px;background:#edf4fa;color:#192c36';
     cell.style.visibility=inside(room,x,y)?'visible':'hidden';
-    cell.textContent=robot?['\u2191','\u2192','\u2193','\u2190'][room.robot.heading]:symbols[object?.type]??(candidate?'F?':'');
+    drawRoomIcon(cell,roomIcon(object,candidate||object?.candidatePositions),robot?room.robot.heading:null);
     const doorState=object?.type!=='door'?'':object.randomizeOnStart?', random at run start'
       :`, ${object.locked?'locked':'unlocked'}, ${object.open?'open':'closed'}`;
     const randomTile=object?.type==='random_obstacle'?`random obstacle tile, possible outcomes ${object.outcomes.join(', ')}`:null;
     cell.title=`${x}, ${y}: ${robot?'robot':randomTile??object?.type??(candidate?'fire picture candidate':'empty')}${doorState}`;
+    cell.setAttribute('role','img');cell.setAttribute('aria-label',cell.title);
     grid.append(cell);
   }
   root.append(title,grid);
+  if(room.objects.some(o=>o.type==='door')){
+    const key=document.createElement('div');key.className='d-flex flex-wrap gap-2 small mb-2';
+    key.innerHTML=doorLegend;root.append(key);
+  }
 }
 
 export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,onChange=()=>{}}={}){
@@ -53,7 +58,7 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
       <label class="form-label d-block">Evidence<select class="form-select" data-option="evidence"><option value="photo">Simulated photo</option><option value="observation">Observation only</option></select></label>
       <label class="form-label d-block">Doors<select class="form-select" data-option="doors"><option value="open_unlocked">Try opening doors; locked doors remain blocked</option><option value="avoid_closed">Avoid closed doors</option></select></label>
       <label class="form-label d-block">Autonomous step limit (1–512)<input class="form-control" type="number" min="1" max="512" step="1" required data-option="stepLimit"></label>
-      <p class="small">Each autonomous action uses one step. The limit stops the run and reports partial results. Smoke, objects and starting pose come from the saved room. Mission priority, location and free-text boundaries/conditions describe the mission; they do not change routes or speed. Safety and supported-task checks still apply.</p>
+      <p class="small">After collecting evidence the robot returns to its starting tile. The step limit includes the return trip. Speed defaults to high unless the mission sets another speed. Each autonomous action uses one step. The limit stops the run and reports partial results. Smoke, objects and starting pose come from the saved room. Mission priority, location and free-text boundaries/conditions describe the mission; they do not change routes or speed. Safety and supported-task checks still apply.</p>
     </fieldset><p class="small" role="status" data-testid="mission-room-picker-status"></p>`;
   const find=name=>root.querySelector(`[data-testid="${name}"]`);
   if(compact){

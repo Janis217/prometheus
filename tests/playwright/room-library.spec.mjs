@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 test.beforeEach(async({page,context})=>{
   await context.route('**/valerian/**',async route=>{
     const name=new URL(route.request().url()).pathname.split('/').pop();
-    const allowed=['rooms.html','room-library.css','room-library-page.js','room-library.js','room-workspace.js','room-artifacts.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','task-specification.js'];
+    const allowed=['room-icons.js','robot-map.js','robot-map.css','rooms.html','room-library.css','room-library-page.js','room-library.js','room-workspace.js','room-artifacts.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','task-specification.js'];
     if(!allowed.includes(name))return route.continue();
     await route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
   });
@@ -93,7 +93,7 @@ test('import/export work before login and invalid saves/imports retain the draft
   await item(page,'candidate-add').click();
   await expect(item(page,'status')).toContainText('free slots');
   await item(page,'candidate-x').fill('4');await item(page,'candidate-add').click();
-  await expect(slot(page,4,2)).toHaveText('F?');
+  await expect(slot(page,4,2)).toHaveAttribute('data-icon','fire_candidate');
   await expect(slot(page,4,2)).toBeDisabled();
   await page.locator('#save-room').click();await expect(page.locator('#library-status')).toContainText('room name');
   await expect(item(page,'shape')).toHaveValue('rectangle');
@@ -110,13 +110,13 @@ test('import/export work before login and invalid saves/imports retain the draft
   await expect(page.locator('#library-status')).toHaveText('Saved Imported, revision 1.');
   const id=await page.locator('#saved-rooms').inputValue();
   await page.reload();await page.locator('#saved-rooms').selectOption(id);await page.locator('#open-room').click();
-  await expect(slot(page,2,2)).toHaveText('■');
-  await expect(slot(page,4,2)).toHaveText('F?');
+  await expect(slot(page,2,2)).toHaveAttribute('data-icon','wall');
+  await expect(slot(page,4,2)).toHaveAttribute('data-icon','fire_candidate');
   await item(page,'fire-candidates').locator('summary').click();
   await item(page,'candidate-picture').selectOption({label:'Fire picture (3, 1)'});
   await item(page,'candidate-list').getByRole('button',{name:'Remove candidate'}).click();
   await expect(slot(page,4,2)).toBeEnabled();
-  await expect(slot(page,3,1)).toHaveText('F');
+  await expect(slot(page,3,1)).toHaveAttribute('data-icon','fire_picture');
 });
 
 test('another tab cannot silently overwrite a newer revision',async({page,context})=>{

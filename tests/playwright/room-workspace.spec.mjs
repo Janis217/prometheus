@@ -5,11 +5,11 @@ const mission={missionType:'fire_hotspot_inspection',objective:'Find printed fir
   revision:1,location:'R-204',searchBoundary:'R-204 interior only',missingInformation:[],approvalState:'awaiting_supervisor_approval'};
 
 test.beforeEach(async({page})=>{
-  await page.route('**/valerian/*.js',async route=>{
+  await page.route('**/valerian/*',async route=>{
     const name=new URL(route.request().url()).pathname.split('/').pop();
-    const allowed=['room-workspace.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-chat.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
+    const allowed=['room-icons.js','simulation.html','simulation-player.js','mission-flow.css','robot-map.js','robot-map.css','room-workspace.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-chat.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
     if(!allowed.includes(name))return route.abort();
-    await route.fulfill({contentType:'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
+    await route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
   });
   await page.route('**/__room_test',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><main id="root"></main></body></html>'}));
   await page.goto('/__room_test');
@@ -80,7 +80,7 @@ test('start executes autonomously without further action clicks and reports matc
   await expect(room(page,'pose')).toContainText('Phase: completed');
   await expect(room(page,'timeline')).toContainText('take_photo(');
   await expect(room(page,'timeline')).toContainText('report_findings(');
-  await expect(slot(page,4,0)).toHaveText('→');
+  await expect(slot(page,0,0)).toHaveAttribute('data-icon','robot_west');
   await page.screenshot({path:'target/room-simulation-desktop.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await expect(room(page,'grid')).toBeVisible();
@@ -114,16 +114,12 @@ test('autonomous search takes the open detour around a row of closed doors',asyn
   await expect(slot(page,1,2)).toHaveAttribute('aria-label',/unlocked, closed/);
 });
 
-test('controlled draws take different near-tied routes in the same room',async({page})=>{
+test('a fully surveyed empty room needs no movement',async({page})=>{
   await mount(page);await slot(page,2,2).click();
-  await room(page,'generate').click();await page.clock.install();
-  for(const [draw,position] of [[0,'(4, 2)'],[0.99,'(2, 3)'],[0,'(4, 2)']]){
-    await page.evaluate(value=>{Math.random=()=>value;},draw);
-    await room(page,'start').click();await room(page,'pause').click();
-    await room(page,'step').click();await room(page,'step').click();
-    await expect(room(page,'pose')).toContainText(position);
-    await room(page,'edit').click();
-  }
+  await room(page,'generate').click();await room(page,'start').click();
+  await expect(room(page,'pose')).toContainText('Phase: not_found');
+  await expect(room(page,'pose')).toContainText('(2, 2)');
+  await expect(room(page,'timeline')).not.toContainText('move(');
 });
 
 test('autonomous search returns for tools and opens the only exit',async({page})=>{
@@ -182,7 +178,7 @@ test('pause freezes execution, resume continues, and disconnect cancels the time
   await expect(room(page,'timeline').locator('li')).toHaveCount(1);
   await room(page,'pause').click();await page.clock.runFor(500);
   await expect(room(page,'timeline').locator('li')).toHaveCount(2);
-  await page.evaluate(()=>window.workspace.clear());await page.clock.runFor(5000);
+  await page.evaluate(()=>window.workspace.clear());await page.clock.runFor(10000);
   await expect(room(page,'timeline').locator('li')).toHaveCount(0);
   await expect(room(page,'pose')).toContainText('Place the robot');
 });
@@ -217,7 +213,7 @@ test('dropdowns and text define a complete task which then executes without furt
   await room(page,'tool').selectOption('wall');await slot(page,0,1).click();
   await room(page,'tool').selectOption('fire_picture');await slot(page,5,0).click();
   await room(page,'generate').click();await room(page,'start').click();
-  await page.clock.runFor(5000);
+  await page.clock.runFor(10000);
   await expect(room(page,'pose')).toContainText('Phase: completed');
   await expect(room(page,'timeline')).toContainText('open_door(doorId="object-1"');
   await expect(room(page,'timeline')).toContainText('report_findings(');
@@ -255,8 +251,8 @@ test('portable room import and report downloads preserve the original scene and 
   const invalid=structuredClone(document);invalid.room.objects[0].x=-1;
   await room(page,'import').setInputFiles({name:'bad-room.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(invalid))});
   await expect(room(page,'status')).toContainText('Invalid room object');
-  await expect(slot(page,1,0)).toHaveText('D'); // Rejected import leaves the current layout intact.
-  await room(page,'generate').click();await room(page,'start').click();await page.clock.runFor(5000);
+  await expect(slot(page,1,0)).toHaveAttribute('data-icon','door_closed'); // Rejected import leaves the current layout intact.
+  await room(page,'generate').click();await room(page,'start').click();await page.clock.runFor(10000);
   await expect(room(page,'pose')).toContainText('Phase: completed');
   const reportDownload=page.waitForEvent('download');await room(page,'report').click();
   const report=JSON.parse(await readFile(await (await reportDownload).path(),'utf8'));
@@ -325,7 +321,7 @@ test('saved missions run exact snapshots repeatedly, export identity and reject 
     window.workspace.refresh();
   },mission);
   await expect(room(page,'start')).toHaveText('Run saved mission');
-  await expect(slot(page,1,0)).toHaveText('D');
+  await expect(slot(page,1,0)).toHaveAttribute('data-icon','door_closed');
   await expect(room(page,'shape')).toBeHidden();
   await room(page,'start').click();await page.clock.fastForward(15000);
   await expect(room(page,'pose')).toContainText('Phase: completed');
@@ -382,4 +378,90 @@ test('Start readiness follows incomplete, unsafe and unsupported task updates',a
   await expect(room(page,'start')).toBeDisabled();await expect(room(page,'readiness')).toContainText('flat indoor terrain');
   await page.evaluate(()=>{window.mission.environment='indoor_flat';window.workspace.refresh();});
   await expect(room(page,'start')).toBeEnabled();
+});
+
+test('green follows the camera and tiles behind the robot stay blue after a left turn',async({page})=>{
+  await page.clock.install();await mount(page);
+  await slot(page,2,3).click();
+  await room(page,'generate').click();await room(page,'start').click();await room(page,'pause').click();
+  await expect(slot(page,5,5)).toHaveCSS('background-color','rgb(212, 237, 218)');
+  await expect(slot(page,0,0)).toHaveCSS('background-color','rgb(227, 227, 227)');
+  await page.locator('[data-room-action="turn_left"]').click();
+  await expect(slot(page,2,3)).toHaveAttribute('data-icon','robot_north');
+  await expect(room(page,'robot-map').locator('[data-tile="5,5"]')).toHaveAttribute('data-state','remembered');
+  await expect(slot(page,5,5)).toHaveCSS('background-color','rgb(219, 234, 254)');
+  await expect(slot(page,0,0)).toHaveCSS('background-color','rgb(212, 237, 218)');
+});
+
+test('saved player keeps robot memory separate across pause, restart and revision change',async({page})=>{
+  const {createRoom,place}=await import('../../src/main/resources/public/valerian/room-world.js');
+  const {scenarioDocument}=await import('../../src/main/resources/public/valerian/room-artifacts.js');
+  const layout=createRoom();place(layout,'robot',1,2);place(layout,'fire_picture',5,2);place(layout,'chair',0,1);
+  const review={mission:JSON.stringify(mission),savedMission:{name:'Entry search',configuredRevision:1,
+    room:{id:'room-1',revision:1,name:'Training room',configuration:JSON.stringify(scenarioDocument(layout))}}};
+  await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
+  await page.evaluate(()=>sessionStorage.setItem('prometheus.valerian.accessCode','offline'));
+  await page.goto('/valerian/simulation.html?mission=local');
+  await expect(page.locator('#player-phase')).toHaveText('Ready');
+  await page.clock.install();
+  const map=page.locator('#robot-map'),start=page.locator('#start'),pause=page.locator('#pause');
+  await expect(map.locator('[data-tile]')).toHaveCount(0);
+  await start.click();await pause.click();
+  await expect(page.locator('#scene [data-x="0"][data-y="1"]')).toHaveAttribute('data-icon','chair');
+  await expect(map.locator('[data-tile="0,1"]')).toHaveAttribute('aria-label','(0, 1), unknown');
+  await expect(map.locator('.entry.at-robot')).toHaveCount(1);
+  const initial=await map.innerHTML();
+  await page.clock.runFor(1000);
+  expect(await map.innerHTML()).toBe(initial);
+  await pause.click();await page.clock.runFor(500);await pause.click();
+  await expect(map.locator('polyline')).toHaveCount(1);
+  await expect(map.locator('.visited')).toHaveCount(2);
+  const overview=await page.locator('#scene').boundingBox(),memory=await map.boundingBox();
+  expect(memory.x).toBeGreaterThan(overview.x+overview.width);
+  expect(memory.y).toBeCloseTo(overview.y,0);
+  await page.screenshot({path:'target/robot-map-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  expect((await map.boundingBox()).y).toBeGreaterThan((await page.locator('#scene').boundingBox()).y);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:'target/robot-map-mobile.png',fullPage:true});
+  await pause.click();await page.clock.runFor(8000);
+  await expect(page.locator('#player-phase')).toHaveText('Completed');
+  await expect(map.locator('.entry.at-robot')).toHaveCount(1);
+  await expect(map.locator('polyline')).toHaveCount(0);
+  await start.click();await pause.click();
+  expect(await map.innerHTML()).toBe(initial);
+  await page.locator('#stop').click();
+  expect(await map.innerHTML()).toBe(initial);
+  review.savedMission.configuredRevision++;
+  await page.clock.runFor(3500);
+  await expect(map.locator('[data-tile]')).toHaveCount(0);
+});
+
+test('player shows room icons and updates a door in both views as it opens',async({page})=>{
+  const {createRoom,place}=await import('../../src/main/resources/public/valerian/room-world.js');
+  const {scenarioDocument}=await import('../../src/main/resources/public/valerian/room-artifacts.js');
+  const layout=createRoom();
+  place(layout,'door',1,0);place(layout,'door',1,2,{open:true});
+  place(layout,'door',3,2,{locked:true});place(layout,'door',5,2,{randomizeOnStart:true});
+  for(const [x,type] of ['chair','table','cabinet','bin','picture','window'].entries())place(layout,type,x,4);
+  place(layout,'fire_picture',5,0);place(layout,'wall',0,1);
+  place(layout,'random_obstacle',3,5,{outcomes:['chair','empty']});
+  const review={mission:JSON.stringify(mission),savedMission:{name:'Room inspection',configuredRevision:1,
+    room:{id:'room-1',revision:1,name:'Training room',configuration:JSON.stringify(scenarioDocument(layout))}}};
+  await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
+  await page.evaluate(()=>sessionStorage.setItem('prometheus.valerian.accessCode','offline'));
+  await page.goto('/valerian/simulation.html?mission=local');
+  await expect(page.locator('#player-phase')).toHaveText('Ready');
+  for(const type of ['robot_east','door_closed','door_open','door_locked','door_random','chair','table','cabinet',
+    'bin','picture','window','wall','fire_picture','random_obstacle']){
+    await expect(page.locator(`#scene [data-icon="${type}"] svg.room-icon`)).toBeVisible();
+  }
+  await page.locator('#scene').screenshot({path:'target/room-icons.png'});
+  await page.clock.install();await page.locator('#start').click();
+  const door=page.locator('#scene [data-x="1"][data-y="0"], #robot-map [data-tile="1,0"]');
+  await expect(door).toHaveCount(2);
+  for(const cell of await door.all())await expect(cell).toHaveAttribute('data-door','closed');
+  await page.clock.runFor(450);
+  for(const cell of await door.all())await expect(cell).toHaveAttribute('data-door','open');
+  await page.screenshot({path:'target/room-icons-live.png'});
 });

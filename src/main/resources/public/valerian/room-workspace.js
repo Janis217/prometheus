@@ -1,16 +1,17 @@
-import {createRoom,inside,wallSlot,place,visibleCells,startSimulation,act,stepSimulation} from './room-simulation.js';
-import {directionNames,fireCandidateAt,obstacleMoves,randomObstacleOutcomes,requiresWallSlot} from './room-world.js';
-import {taskSpecification} from './task-specification.js';
-import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js';
-import {doorToolKitId,formatActionEvent} from './simulation-actions.js';
+import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=icons-7';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=icons-7';
+import {createRoom,inside,wallSlot,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=icons-7';
+import {directionNames,fireCandidateAt,obstacleMoves,randomObstacleOutcomes,requiresWallSlot} from './room-world.js?v=icons-7';
+import {taskSpecification} from './task-specification.js?v=icons-7';
+import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=icons-7';
+import {doorToolKitId,formatActionEvent} from './simulation-actions.js?v=icons-7';
 
 const names={robot:'Robot start',door:'Door',window:'Window',fire_picture:'Fire picture',picture:'Non-fire picture',chair:'Chair',table:'Table',bin:'Bin',cabinet:'Cabinet',wall:'Interior wall',random_obstacle:'Random obstacle tile',erase:'Remove object'};
-const symbols={door:'D',window:'W',fire_picture:'F',picture:'P',chair:'C',table:'T',bin:'B',cabinet:'▣',wall:'■',random_obstacle:'?'};
 export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMission=()=>null,configureTask=null,builderOnly=false}={}) {
   let room=createRoom(), run=null, generated=false, timer=null, importing=false, importVersion=0;
   let binding=null, bindingError='';
   root.innerHTML=`<hr><h3 class="h6">Room simulation builder</h3>
-    <p class="small">Each slot is one metre. D = door, W = window, F = fire picture, P = other picture, C = chair, T = table, B = bin, ▣ = cabinet. Windows need boundary slots. Doors and pictures can also use interior slots.</p>
+    <p class="small">Each slot is one metre. Windows need boundary slots. Doors and pictures can also use interior slots.</p>
     <div class="d-flex flex-wrap gap-2 align-items-end">
       <label>Room shape<select class="form-select" data-room="shape"><option value="square">Square</option><option value="rectangle">Rectangle</option><option value="l_shaped">L-shaped</option></select></label>
       <label>Place item<select class="form-select" data-room="tool">${Object.entries(names).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
@@ -25,7 +26,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       ${randomObstacleOutcomes.map(type=>`<label class="me-2"><input type="checkbox" data-obstacle-outcome="${type}" checked> ${names[type]??'Empty'}</label>`).join('')}
       <p class="small">Choose at least two outcomes, then place the tile. To change a saved tile, remove it and place it again.</p>
     </fieldset>
-    <p class="small mt-2" data-room="builder-help">Choose an item, then a highlighted valid slot. Shape changes clear the room. Interior walls (■) and closed doors block sight and movement. Chairs, tables, bins and cabinets block movement.</p>
+    <p class="small mt-2" data-room="builder-help">Choose an item, then a highlighted valid slot. Shape changes clear the room. Interior walls, tall cabinets and closed doors block sight and movement. At human eye level the robot sees over chairs, tables and bins but must walk around them.</p>
     <details data-room="fire-candidates" class="my-2">
       <summary>Fire picture candidate positions</summary>
       <p class="small">Place a fire picture first. Add free slots by their grid coordinates. The original slot is always included, and all candidates are reserved for that picture.</p>
@@ -55,7 +56,15 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       <button type="button" class="btn btn-outline-ink btn-sm" data-room="report">Export run report</button>
     </div>
     <p class="small">${builderOnly?'Save named rooms using the controls above. Import and export transfer a layout between browsers or server addresses.':'Saved rooms belong to the connected mission instance in this browser. Room files contain the layout only; your current task remains unchanged. Export a run report before returning to the builder to keep its timeline.'}</p>
-    <div data-room="grid" class="my-2" style="display:grid;gap:3px;max-width:32rem" aria-label="Room overview"></div>
+    <link rel="stylesheet" href="${new URL('./robot-map.css?v=icons-7',import.meta.url)}">
+    <div class="robot-map-key" data-room="door-key">${doorLegend}</div>
+    <div data-room="maps" class="my-2">
+      <div><h3 data-room="overview-title" hidden>Operator overview</h3>
+        <div data-room="grid" style="display:grid;gap:3px;max-width:32rem" aria-label="Room overview"></div>
+      </div>
+      <div data-room="memory" hidden><h3>Robot map</h3><div data-room="robot-map"></div></div>
+    </div>
+    <div data-room="map-key" hidden>${mapLegend}</div>
     <p data-room="pose" class="small"></p>
     <section data-room="execution" ${builderOnly?'hidden':''}>
     <div class="d-flex flex-wrap gap-2 my-2"><button type="button" class="btn btn-outline-ink btn-sm" data-room="generate">Generate room</button>
@@ -67,7 +76,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     <button type="button" class="btn btn-outline-ink btn-sm mb-2" data-room="configure">Create or review task</button>
     <label class="d-block">Perceived target<select class="form-select" data-room="target"></select></label>
     <label>Door opening method<select class="form-select" data-room="door-method"><option value="">Automatic</option><option value="push">Push</option><option value="pull">Pull</option></select></label>
-    <div class="d-flex flex-wrap gap-2 my-2">${['observe','move','turn','open_door','use_door_tools','take_photo','fetch','pick_up','report_findings','stop'].map(action=>`<button type="button" class="btn btn-outline-ink btn-sm" data-room-action="${action}">${action}</button>`).join('')}</div>
+    <div class="d-flex flex-wrap gap-2 my-2">${['observe','move','turn_left','turn','open_door','use_door_tools','take_photo','fetch','pick_up','report_findings','stop'].map(action=>`<button type="button" class="btn btn-outline-ink btn-sm" data-room-action="${action}">${action==='turn'?'Turn right':action==='turn_left'?'Turn left':action}</button>`).join('')}</div>
     <button type="button" class="btn btn-outline-ink btn-sm" data-room="pick-up-tools">Pick up door tools</button>
     <p class="small">Starting runs the saved search and evidence instructions automatically. Pause to use the manual controls, including tool pickup on the starting tile. Furniture manipulation remains a placeholder.</p>
     <details><summary>Bound simulation task JSON</summary><pre data-room="specification" style="white-space:pre-wrap;max-height:18rem;overflow:auto"></pre></details>
@@ -152,7 +161,13 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     el('pose').hidden=!!bindingError;
     el('start').textContent=saved?'Run saved mission':'Start autonomous simulation';
     el('edit').textContent=saved?'Reset to saved room':'Return to builder';
-    const world=run?.room||room, visible=run?visibleCells(world):null, tool=el('tool').value;
+    const world=run?.room||room, visible=run?new Set(run.events.at(-1)?.perceptionAfter.visible):null, tool=el('tool').value;
+    const map=robotMapSnapshot(run);
+    el('door-key').hidden=!!map;
+    el('maps').classList.toggle('map-pair',!!map);
+    for(const name of ['memory','overview-title','map-key'])el(name).hidden=!map;
+    if(map)renderRobotMap(el('robot-map'),map);
+    else el('robot-map').replaceChildren();
     el('obstacle-outcomes').hidden=!!saved||tool!=='random_obstacle';
     el('obstacle-outcomes').disabled=!!run||importing;
     el('fire-candidates').hidden=!!saved||!!run;
@@ -203,14 +218,14 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
       const cell=document.createElement('button');cell.type='button';
       cell.dataset.x=x;cell.dataset.y=y;
-      cell.style.cssText='aspect-ratio:1;min-width:0;border:1px solid #888;border-radius:4px;font-weight:bold';
+      cell.style.cssText='position:relative;display:grid;place-items:center;padding:0;opacity:1;aspect-ratio:1;min-width:0;border:1px solid #888;border-radius:4px;font-weight:bold';
       const exists=inside(world,x,y), object=world.objects.find(o=>o.x===x&&o.y===y), robot=world.robot.x===x&&world.robot.y===y;
       const seen=visible?.has(`${x},${y}`), valid=!saved&&validSlot(tool,x,y);
       const candidate=!run&&!object&&fireCandidateAt(world,x,y);
       cell.style.visibility=exists?'visible':'hidden';
-      cell.style.background=run?(seen?'#d4edda':'#e3e3e3'):(valid?'#dbeafe':'#eee');
+      cell.style.background=run?(seen?'#d4edda':run.known.includes(`${x},${y}`)?'#dbeafe':'#e3e3e3'):(valid?'#dbeafe':'#eee');
       cell.style.color='#17202a';
-      cell.textContent=robot?['↑','→','↓','←'][world.robot.heading]:object?symbols[object.type]:candidate?'F?':'';
+      drawRoomIcon(cell,roomIcon(object,candidate||object?.candidatePositions),robot?world.robot.heading:null);
       let detail=object?names[object.type]:candidate?`Fire picture candidate for (${candidate.x}, ${candidate.y})`:'empty';
       if(object?.type==='random_obstacle')detail+=`, possible outcomes ${object.outcomes.join(', ')}`;
       if(object?.randomizeOnStart)detail+=', random at run start';
@@ -220,7 +235,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
           detail+=object.toolsCanOpen?', tools can open':', tools cannot open';
       }
       if(object?.opensToward)detail+=`, opens toward ${object.opensToward}`;
-      cell.setAttribute('aria-label',`Slot ${x}, ${y}: ${robot?'robot, ':''}${detail}${run?`, ${seen?'visible to robot':'overview only'}`:''}`);
+      cell.setAttribute('aria-label',`Slot ${x}, ${y}: ${robot?'robot facing '+directionNames[world.robot.heading]+', ':''}${detail}${run?`, ${seen?'visible to robot':run.known.includes(`${x},${y}`)?'mapped earlier':'overview only'}`:''}`);
       cell.title=cell.getAttribute('aria-label');cell.disabled=!valid;
       cell.onclick=()=>attempt(()=>{
         if(tool==='erase'){const removed=room.objects.find(o=>o.x===x&&o.y===y);room.objects=room.objects.filter(o=>o!==removed);
@@ -232,7 +247,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
         generated=false;message(builderOnly?'Room changed. Save to keep this layout.':'Room changed. Generate it before starting.');
       });el('grid').append(cell);
     }
-    el('pose').textContent=run?`Simulated robot: (${world.robot.x}, ${world.robot.y}), ${['north','east','south','west'][world.robot.heading]}. Action: ${run.currentAction}. Phase: ${run.phase}. Green cells are current perception; grey cells are operator overview only.`:saved?'Saved initial room and robot pose. Run starts from this layout.':'Place the robot and room objects using the highlighted slots.';
+    el('pose').textContent=run?`Simulated robot: (${world.robot.x}, ${world.robot.y}), ${['north','east','south','west'][world.robot.heading]}. Action: ${run.currentAction}. Phase: ${run.phase}. Green shows the current camera view, blue shows previously mapped cells and grey shows the operator overview.`:saved?'Saved initial room and robot pose. Run starts from this layout.':'Place the robot and room objects using the highlighted slots.';
     el('specification').textContent=run?JSON.stringify(run.specification,null,2):'No room snapshot bound yet.';
     const selected=el('target').value;el('target').replaceChildren(new Option('Choose a visible object',''));
     if(run)for(const o of world.objects.filter(o=>visible.has(`${o.x},${o.y}`)))el('target').add(new Option(`${names[o.type]} (${o.x}, ${o.y})`,o.id));
@@ -328,7 +343,9 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
   });
   root.querySelectorAll('[data-room-action]').forEach(button=>{button.onclick=()=>attempt(()=>{if(ensureRevision()){
     const method=el('door-method').value||undefined;
-    act(run,button.dataset.roomAction,el('target').value,'operator_event',{method});
+    const action=button.dataset.roomAction;
+    if(action==='turn_left')act(run,'turn',null,'operator_event',{direction:'counterclockwise'});
+    else act(run,action,el('target').value,'operator_event',{method});
     if(!active())stopTimer();
   }});});
   // A scope reset discards local state, keeping rooms/runs from leaking between agents.

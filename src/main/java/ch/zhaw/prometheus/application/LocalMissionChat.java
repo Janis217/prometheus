@@ -10,8 +10,11 @@ import com.google.gson.JsonObject;
 final class LocalMissionChat {
     private static final Pattern SEARCH = Pattern.compile(
             "(?:please )?(?:find|look for|search for|search (?:the|this) room for) (?:a |the )?"
-            + "(?:(?:printed )?fire (?:indicator|picture)s?|(?:printed )?pictures? of (?:a )?fire)"
+            + "(?:(?:printed )?fire (?:indicator|picture|image)s?|(?:printed )?pictures? of (?:a )?fire)"
             + "(?: and report (?:what you observe|your observations))?");
+    private static final Pattern RETURN = Pattern.compile(
+            "(?:please )?(?:then )?(?:return|go back|come back|walk back) to (?:the |your |its )?"
+            + "(?:start(?:ing)?(?: point| position| location| tile)?|entry(?: point)?|entrance)(?: afterwards?)?");
     private static final Pattern PREFERENCE = Pattern.compile(
             "(?:use )?(low|balanced|high) (speed|thoroughness|carefulness)");
     private static final Pattern COVERAGE = Pattern.compile(
@@ -27,6 +30,11 @@ final class LocalMissionChat {
         for (String clause : message.toLowerCase(Locale.ROOT).strip().split("[.!?;\\n]+")) {
             clause = clause.strip();
             if (clause.isEmpty()) continue;
+            // The simulation already returns with evidence. Accept that instruction
+            // independently or after a search without swallowing unrelated actions.
+            if (RETURN.matcher(clause).matches()) continue;
+            var parts = clause.split(",? (?:and |then )(?=(?:then )?(?:return|go back|come back|walk back) to )", 2);
+            if (parts.length == 2 && RETURN.matcher(parts[1]).matches()) clause = parts[0];
             var preference = PREFERENCE.matcher(clause);
             if (SEARCH.matcher(clause).matches()) {
                 result.addProperty("objective", "Find printed fire indicator");
@@ -44,7 +52,7 @@ final class LocalMissionChat {
                 case "use defaults", "use default settings", "decide on your own", "descide on your own",
                         "you decide", "your choice" -> {
                     for (String field : new String[]{"speed","thoroughness","carefulness"})
-                        if (!draft.containsKey(field) && !result.has(field)) result.addProperty(field, "balanced");
+                        if (!draft.containsKey(field) && !result.has(field)) result.addProperty(field, field.equals("speed") ? "high" : "balanced");
                     if (!draft.containsKey("avoidClosedDoors") && !result.has("avoidClosedDoors"))
                         result.addProperty("avoidClosedDoors", "false");
                     if (!draft.containsKey("skipLockedDoors") && !result.has("skipLockedDoors"))

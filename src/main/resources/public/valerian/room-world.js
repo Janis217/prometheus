@@ -79,7 +79,7 @@ export function doorOpeningMethod(door,approach) {
 }
 export function opaque(room,x,y) {
   return !inside(room,x,y) || room.objects.some(o => o.x === x && o.y === y
-    && (o.type === 'wall' || (o.type === 'door' && !o.open)));
+    && (o.type === 'wall' || o.type === 'cabinet' || (o.type === 'door' && !o.open)));
 }
 // Saved scenario data, never executable callbacks. Action numbers are one-based.
 export function obstacleMoves(room, input=room.obstacleMoves){
@@ -129,7 +129,21 @@ export function visibleCells(room) {
   }
   for (let y=0;y<room.height;y++) for (let x=0;x<room.width;x++)
     if (inside(room,x,y) && lineOfSight(room,pose,{x,y})) cells.push(key(x,y));
-  return new Set(cells);
+  // A ray to the centre of a wall tile can hit the neighbouring wall first.
+  // Along a straight sightline its near face is still visible from the aisle.
+  for(const [sx,sy] of headings){
+    for(let x=pose.x+sx,y=pose.y+sy;!opaque(room,x,y);x+=sx,y+=sy){
+      for(const side of [-1,1]){
+        const faceX=x+side*sy,faceY=y+side*sx;
+        if(inside(room,faceX,faceY)&&opaque(room,faceX,faceY))cells.push(key(faceX,faceY));
+      }
+    }
+  }
+  // Human-scale peripheral vision covers the forward half-plane.
+  return new Set(cells.filter(slot=>{
+    const [x,y]=slot.split(',').map(Number);
+    return (x-pose.x)*dx+(y-pose.y)*dy>=0;
+  }));
 }
 
 export function perceivedObjects(room, visible) {

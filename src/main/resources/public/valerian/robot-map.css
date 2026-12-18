@@ -1,0 +1,23 @@
+.map-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; align-items:start }
+.map-pair h3 { font:600 .94rem/1.4 system-ui,sans-serif; margin:0 0 10px }
+.map-pair .scene,.robot-map-grid { max-width:32rem; margin:0; gap:3px }
+.robot-map-grid { display:grid; position:relative; isolation:isolate }
+.robot-map-cell,.robot-map-empty { border-radius:5px; background:#344151; color:#172738 }
+.robot-map-cell { display:grid; place-items:center; position:relative; aspect-ratio:1; min-width:0; font:600 .9rem/1 system-ui,sans-serif; box-shadow:inset 0 0 0 1px #17273820 }
+.robot-map-cell[data-state="visible"],.robot-map-key .live-view { background:#d5ecdd }
+.robot-map-cell[data-state="remembered"],.robot-map-key .memory-view { background:#dbeafe }
+.robot-map-cell.at-robot { background:#11644e; color:white; font-size:1.2rem }
+.scene .cell { position:relative }
+.robot-map-cell.visited::after,.robot-map-cell.entry::before { position:absolute; z-index:3; font-size:.62rem; color:inherit }
+.robot-map-cell.visited::after { content:'●'; bottom:5%; right:7% }
+.robot-map-cell.entry::before { content:'★'; top:5%; left:6%; font-size:.78rem }
+.robot-map-grid > svg { position:absolute; inset:-1.5px; width:calc(100% + 3px); height:calc(100% + 3px); z-index:1; pointer-events:none; fill:none; stroke:#983d09; stroke-width:.058; stroke-dasharray:.13 .09; stroke-linecap:round }
+.robot-map-empty { margin:0; padding:1.25rem; font-size:.9rem; color:white }
+.robot-map-counts,.robot-map-key { font:500 .82rem/1.5 system-ui,sans-serif; color:#475569; margin:10px 0 0 }
+.robot-map-key { display:flex; flex-wrap:wrap; gap:5px 16px; padding:12px 0; border-top:1px solid #d5dfda }
+.robot-map-key span { display:inline-flex; gap:6px; align-items:center }
+.robot-map-key i { width:13px; height:13px; border-radius:3px; border:1px solid #17273825; background:#344151 }
+.robot-map-key .route-key { width:22px; height:0; border:0; border-top:2px dashed #983d09; background:none }
+.player-shell .player-grid { grid-template-columns:minmax(0,2fr) minmax(290px,1fr) }
+@media(max-width:1050px){.player-shell .player-grid { grid-template-columns:minmax(0,1fr) }}
+@media(max-width:700px){.map-pair { grid-template-columns:minmax(0,1fr) }.player-shell .player-grid .panel { padding:14px }}

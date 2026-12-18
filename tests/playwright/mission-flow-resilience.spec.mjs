@@ -28,7 +28,7 @@ test('temporary server loss stops an active run; explicit reload restores the sa
   await expect(page.locator('#player-status')).toContainText('Check the connection');await expect(page.locator('#start')).toBeDisabled();
   const steps=await page.locator('#timeline li').count();await page.clock.runFor(3000);await expect(page.locator('#timeline li')).toHaveCount(steps);
   state.status=200;await page.locator('#reload-mission').click();await expect(page.locator('#player-phase')).toHaveText('Ready');
-  await expect(page.locator('#timeline li')).toHaveCount(0);await expect(page.locator('#scene [data-x="0"][data-y="0"]')).toHaveText('→');
+  await expect(page.locator('#timeline li')).toHaveCount(0);await expect(page.locator('#scene [data-x="0"][data-y="0"]')).toHaveAttribute('data-icon','robot_east');
   await page.clock.runFor(5000);await expect(page.locator('#timeline li')).toHaveCount(0);await expect(page.locator('#start')).toBeEnabled();
 });
 test('blocked safety update at the same revision invalidates a paused run',async({page})=>{
@@ -57,4 +57,31 @@ test('invalid access during mission creation keeps a usable login screen and doe
   await expect(page.locator('#flow-status')).toContainText('valid access code');await expect(page.locator('#access')).toBeVisible();
   expect(await page.evaluate(()=>sessionStorage.getItem('prometheus.valerian.accessCode'))).toBeNull();
   expect(page.url()).not.toContain('cockpit.html');await expect(page.getByRole('button',{name:'Continue',exact:true})).toBeEnabled();
+});
+
+for(const aiSimulation of [false,true])test(`cached legacy assets cannot replace map, left turn or return (AI ${aiSimulation})`,async({page})=>{
+  const room=createRoom();place(room,'robot',2,3);place(room,'fire_picture',2,0);
+  const review={...savedReview(),aiSimulation};
+  review.savedMission.room.configuration=JSON.stringify(scenarioDocument(room));
+  // An old, valid JS module can load without an error while leaving the new map blank.
+  const stale=[];
+  await page.route(url=>url.pathname.startsWith('/valerian/')&&/\.(js|css)$/.test(url.pathname)
+    &&[null,'pilot-5','map-6'].includes(url.searchParams.get('v')),route=>{
+    stale.push(route.request().url());
+    return route.abort();
+  });
+  await page.route('**/demo/agents/*/simulation-pilot',route=>route.fulfill({json:{choice:0}}));
+  await openPlayer(page,{review});
+  await page.locator('#start').click();
+  const map=page.locator('#robot-map');
+  await expect(map.locator('[data-state=unknown]').first()).toHaveCSS('background-color','rgb(52, 65, 81)');
+  await expect(map.locator('[data-state=visible]').first()).toHaveCSS('background-color','rgb(213, 236, 221)');
+  await page.clock.runFor(450);
+  await expect(page.locator('#timeline .function-call').nth(1)).toContainText('counterclockwise');
+  await expect(map.locator('[data-state=remembered]').first()).toHaveCSS('background-color','rgb(219, 234, 254)');
+  await page.clock.runFor(5000);
+  await expect(page.locator('#player-phase')).toHaveText('Completed');
+  await expect(map.locator('.entry.at-robot')).toHaveCount(1);
+  await expect(page.locator('#player-status')).toContainText('At entry point (2, 3)');
+  expect(stale).toEqual([]);
 });

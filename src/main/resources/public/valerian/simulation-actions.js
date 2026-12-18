@@ -1,6 +1,6 @@
 // Data contracts for simulated function calls. These strings are never evaluated as code.
-import {directionNames,doorOpeningMethod} from './room-world.js?v=pilot-5';
-export {directionNames} from './room-world.js?v=pilot-5';
+import {directionNames,doorOpeningMethod} from './room-world.js?v=icons-7';
+export {directionNames} from './room-world.js?v=icons-7';
 export const actionProtocolVersion=1;
 export const doorToolKitId='door-tools';
 export const actionFunctions=Object.freeze(['observe','move','turn','open_door','use_door_tools','take_photo','record_observation','fetch','pick_up','relocate_obstacle','report_findings','stop']);
@@ -27,7 +27,11 @@ export function createActionRequest(run,name,targetId,trigger,context={}){
   const parameters={
     observe:()=>({position:position(robot),heading:directionNames[robot.heading],visibility:run.room.smoke?'smoke':'clear',rangeMeters:run.room.smoke?1:null}),
     move:()=>({direction:directionNames[robot.heading],distanceMeters:1,from:position(robot),to:{x:robot.x+dx,y:robot.y+dy}}),
-    turn:()=>({direction:'clockwise',angleDegrees:90,fromHeading:directionNames[robot.heading],toHeading:directionNames[(robot.heading+1)%4]}),
+    turn:()=>{
+      const direction=context.direction??'clockwise';
+      return {direction,angleDegrees:90,fromHeading:directionNames[robot.heading],
+        toHeading:directionNames[(robot.heading+(direction==='counterclockwise'?3:1))%4]};
+    },
     open_door:doorParameters,
     use_door_tools:doorParameters,
     take_photo:()=>({targetId:targetId||null,position:position(target),subject:'printed_fire_indicator'}),

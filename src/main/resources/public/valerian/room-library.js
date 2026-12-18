@@ -1,4 +1,4 @@
-import {validatedRoom} from './room-artifacts.js';
+import {validatedRoom} from './room-artifacts.js?v=icons-7';
 
 // Independent of access codes and missions. Never put credentials in this store.
 export const libraryKey='prometheus.room-library.v1';

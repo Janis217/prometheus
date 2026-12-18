@@ -1,7 +1,8 @@
-import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=pilot-5';
-export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=pilot-5';
-import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=pilot-5';
-import {executeSimulationAction} from './simulation-action-executor.js?v=pilot-5';
+import {projectMap} from './robot-map.js?v=icons-7';
+import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=icons-7';
+export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=icons-7';
+import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=icons-7';
+import {executeSimulationAction} from './simulation-action-executor.js?v=icons-7';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -72,10 +73,20 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
     damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,
     observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], resistantDoors:[], avoidedDoors:[], skippedLockedDoors:[], scanned:{}, autonomousSteps:0,
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
-    movementTime:movementSeconds[preferences?.speed]??movementSeconds.balanced,
+    movementTime:movementSeconds[preferences?.speed]??movementSeconds.high,
     thoroughness:preferences?.thoroughness??'balanced',carefulness:preferences?.carefulness??'balanced',
     scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0}};
 }
+// Keep planner breadcrumbs local so pilot requests and exported decisions stay unchanged.
+const paths=new WeakMap();
+export function robotMapSnapshot(run){
+  if(!run||run.phase==='invalidated')return null;
+  const {width,height,shape,robot}=run.room;
+  return projectMap({width,height,shape,pose:robot,start:run.specification.room.configuration.robot,
+    visible:run.events.at(-1)?.perceptionAfter.visible,known:run.known,visited:run.visited,
+    observedObjects:run.observedObjects,path:run.plannedPath});
+}
+
 function observe(run) {
   const visible = visibleCells(run.room);
   for (const cell of visible) if (!run.known.includes(cell)) run.known.push(cell);
@@ -121,12 +132,25 @@ export function executeAction(run,call,decision) {
       &&from&&destination&&inside(run.room,from.x,from.y)&&inside(run.room,destination.x,destination.y))
       run.failedRelocations.push({objectId,from,destination,code:response.code,observedOccupied:false});
   }
-  event.perceptionAfter=observe(run);run.events.push(event);return event;
+  const previousCoverage=run.known.length;
+  event.perceptionAfter=observe(run);
+  const path=paths.get(decision?.selected)??paths.get(call)??[];
+  const here=key(run.room.robot.x,run.room.robot.y);
+  const index=path.indexOf(here);
+  run.plannedPath=run.phase==='running'&&event.success&&index>=0
+    &&!event.worldChanges?.some(change=>change.status==='applied')?path.slice(index):[];
+  if(event.action==='turn'&&event.success){
+    const added=run.known.length-previousCoverage;
+    if(added)event.reason+=` Camera mapped ${added} new ${added===1?'tile':'tiles'}.`;
+  }
+  run.events.push(event);return event;
 }
 export function act(run,action,targetId,trigger='operator',context={}) {
   if(run.phase!=='running')throw new Error('This simulation has finished. Start a new run.');
   observe(run);
-  return executeAction(run,createActionRequest(run,action,targetId,trigger,context),context.decision);
+  const request=createActionRequest(run,action,targetId,trigger,context);
+  if(paths.has(context))paths.set(request,paths.get(context));
+  return executeAction(run,request,context.decision);
 }
 export function relocationDestinations(run,targetId,intendedRoute=[]){
   const robot=run.room.robot;
@@ -152,8 +176,17 @@ function relocationBlocked(run,pending){
 function chooseRoute(run,routes,alternatives=routes){
   const bestTime=Math.min(...routes.map(route=>route.time));
   const bestWithoutRelocation=Math.min(...routes.filter(route=>route.strategy!=='relocate').map(route=>route.time));
-  const near=routes.filter(route=>route.time<=bestTime+routeTieWindow
+  let near=routes.filter(route=>route.time<=bestTime+(run.returning||run.movementTime===movementSeconds.high?0:routeTieWindow)
     &&(route.strategy!=='relocate'||route.time<bestWithoutRelocation)).sort((a,b)=>a.time-b.time);
+  // Break close exploration ties in favour of a fresh approach. Keep
+  // backtracking available when the remaining goals require it.
+  if(near.length>1&&near.every(route=>route.strategy==='explore')){
+    const fresh=near.filter(route=>{
+      const [dx,dy]=headings[route.step.heading];
+      return !run.visited.includes(key(run.room.robot.x+dx,run.room.robot.y+dy));
+    });
+    if(fresh.length)near=fresh;
+  }
   const slot=key(run.room.robot.x,run.room.robot.y);
   // Keep a viable choice through turns at the same tile. Reconsider after moving or new feedback.
   const prior=run.routeChoice?.slot===slot?near.find(route=>stepKey(route.step)===run.routeChoice.step):undefined;
@@ -172,12 +205,57 @@ function chooseRoute(run,routes,alternatives=routes){
     carefulness:run.carefulness,replan,
   }};
 }
-function routeOptions(run,photo,relocation){
+function turnToward(from,to){
+  return (to-from+4)%4===3?{action:'turn',direction:'counterclockwise'}:{action:'turn'};
+}
+// In smoke the camera only reaches one tile. Once an exit is identified,
+// check it before touring nearby floor. Clear air allows comparing detours.
+function adjacentExit(run){
+  if(!run.room.smoke)return null;
+  const {robot}=run.room;
+  for(const offset of [0,1,3,2]){
+    const heading=(robot.heading+offset)%4,[dx,dy]=headings[heading];
+    const door=run.observedObjects.find(o=>o.type==='door'&&o.x===robot.x+dx&&o.y===robot.y+dy);
+    if(!door)continue;
+    if(door.open){
+      if(run.visited.includes(key(door.x,door.y))||!headings.some(([x,y])=>
+        inside(run.room,door.x+x,door.y+y)&&!run.known.includes(key(door.x+x,door.y+y))))continue;
+    }else if(door.locked||run.specification.simulationOptions.doors==='avoid_closed'
+      ||doorOpeningMethod(door,robot)===null||run.failedDoors.includes(door.id))continue;
+    return {heading,door};
+  }
+}
+function scanTurn(run,pending){
+  const {robot,smoke}=run.room;
+  const scanned=run.scanned[key(robot.x,robot.y)];
+  const directions=[1,3,2].map(offset=>(robot.heading+offset)%4);
+  if(smoke&&run.thoroughness==='high'&&scanned.length<4)
+    return turnToward(robot.heading,directions.find(h=>!scanned.includes(h)));
+  if(pending.length){
+    const target=pending.find(o=>Math.abs(o.x-robot.x)+Math.abs(o.y-robot.y)===1);
+    if(target){
+      const heading=headings.findIndex(([dx,dy])=>robot.x+dx===target.x&&robot.y+dy===target.y);
+      if(heading!==robot.heading)return turnToward(robot.heading,heading);
+    }
+    return null;
+  }
+  if(adjacentExit(run)||(smoke&&run.thoroughness==='low'&&scanned.length>=2))return null;
+  // Predict new sightlines using only remembered obstacles. A stationary
+  // scan costs less than walking to a neighbouring tile for the same view.
+  const known=new Set(run.known);
+  for(const heading of directions){
+    if(scanned.includes(heading))continue;
+    const view=visibleCells({...run.room,objects:run.observedObjects,robot:{...robot,heading}});
+    if([...view].some(slot=>!known.has(slot)))return turnToward(robot.heading,heading);
+  }
+  return null;
+}
+function routeOptions(run,targets,relocation){
   const robot=run.room.robot,options=run.specification.simulationOptions;
   const start=run.specification.room.configuration.robot;
   const movementTime=run.movementTime, scanHeadings=run.thoroughness==='low'?2:4;
   const uncertainLockTime=riskPenalties[run.carefulness].lock;
-  const known=new Set(run.known),visited=new Set(run.visited);
+  const known=new Set(run.known);
   const objects=new Map(run.observedObjects.map(object=>[key(object.x,object.y),object]));
   const clearedSlot=relocation?key(relocation.object.x,relocation.object.y):null;
   if(relocation){
@@ -200,36 +278,56 @@ function routeOptions(run,photo,relocation){
   enqueue(initial);
   const evidence=new Map(),exploration=new Map(),tools=new Map();
   let finishTime=Infinity;
-  function remember(routes,route){
+  function remember(routes,route,cell){
     const id=stepKey(route.step);
-    if(route.time<(routes.get(id)?.time??Infinity))routes.set(id,route);
+    if(route.time>=(routes.get(id)?.time??Infinity))return;
+    if(cell){
+      const path=[];
+      for(let node=cell;node;node=node.previous)path.push(key(node.x,node.y));
+      paths.set(route,path.reverse());
+    }
+    routes.set(id,route);
   }
   while(queue.length){
     queue.sort((a,b)=>a.time-b.time);
     const cell=queue.shift(),slot=key(cell.x,cell.y);
     if(cell.time!==bestTime.get(stateKey(cell)))continue;
     if(cell.time>finishTime)break;
-    const unexplored=!visited.has(slot)||(run.room.smoke&&(run.scanned[slot]||[]).length<scanHeadings);
+    // A mapped floor tile alone is not a reason to walk there.
+    const object=objects.get(slot);
+    const scans=(run.scanned[slot]||[]).length;
+    const blindSpot=headings.some(([dx,dy])=>inside(run.room,cell.x+dx,cell.y+dy)
+      &&!known.has(key(cell.x+dx,cell.y+dy)));
+    const unexplored=(object?.type==='door'&&!object.open)||
+      (run.room.smoke&&run.thoroughness==='high'?scans<scanHeadings:
+        blindSpot&&(!run.room.smoke||scans<scanHeadings));
     if(cell.firstStep&&cell.cleared&&cell.carrying===initial.carrying&&slot!==key(robot.x,robot.y)){
       // A known route to evidence takes precedence over speculative branches.
-      if(photo&&Math.abs(photo.x-cell.x)+Math.abs(photo.y-cell.y)<=1){
-        remember(evidence,{strategy:'evidence',goal:{id:photo.id,x:photo.x,y:photo.y},step:cell.firstStep,time:cell.time,uncertainty:0});
+      if(run.returning&&sameTile(cell,start)){
+        remember(evidence,{strategy:'return',goal:{x:start.x,y:start.y},step:cell.firstStep,time:cell.time,uncertainty:0},cell);
+        finishTime=cell.time;
+      }
+      const photo=targets.find(target=>Math.abs(target.x-cell.x)+Math.abs(target.y-cell.y)<=1);
+      if(photo){
+        remember(evidence,{strategy:'evidence',goal:{id:photo.id,x:photo.x,y:photo.y},step:cell.firstStep,time:cell.time,uncertainty:0},cell);
         finishTime=Math.min(finishTime,cell.time+routeTieWindow);
       }
-      if(unexplored){
+      if(!run.returning&&unexplored){
         remember(exploration,{strategy:'explore',goal:{x:cell.x,y:cell.y},step:cell.firstStep,
-          time:cell.time+unknownRouteTime,uncertainty:unknownRouteTime});
-        if(!photo&&!toolDoors.size)finishTime=Math.min(finishTime,cell.time+routeTieWindow);
+          time:cell.time+unknownRouteTime,uncertainty:unknownRouteTime},cell);
+        if(!targets.length&&!toolDoors.size)finishTime=Math.min(finishTime,cell.time+routeTieWindow);
       }
     }
-    if(toolDoors.size&&!cell.carrying&&cell.x===start.x&&cell.y===start.y)
+    if(!run.returning&&toolDoors.size&&!cell.carrying&&cell.x===start.x&&cell.y===start.y)
       enqueue({...cell,carrying:true,time:cell.time+toolPickupTime,
         firstStep:cell.firstStep??{action:'pick_up',targetId:doorToolKitId}});
     for(let heading=0;heading<headings.length;heading++){
       const [dx,dy]=headings[heading],x=cell.x+dx,y=cell.y+dy,destination=key(x,y);
       if(!known.has(destination))continue;
+      if(cell.carrying===initial.carrying&&x===robot.x&&y===robot.y)continue;
       const obstacle=objects.get(destination);
-      const turns=(heading-cell.heading+headings.length)%headings.length;
+      const delta=Math.abs(heading-cell.heading);
+      const turns=Math.min(delta,4-delta);
       let doorCost=0;
       if(blocksMovement(obstacle)){
         if(obstacle.type!=='door')continue;
@@ -246,56 +344,86 @@ function routeOptions(run,photo,relocation){
           if(cell.cleared&&cell.carrying&&toolDoors.has(obstacle.id)){
             const time=cell.time+turns*movementTime+doorAttemptTime+uncertainLockTime;
             remember(tools,{strategy:'tools',goal:{id:obstacle.id,x,y},time,uncertainty:uncertainLockTime,
-              step:cell.firstStep??{heading,action:'use_door_tools',targetId:obstacle.id}});
+              step:cell.firstStep??{heading,action:'use_door_tools',targetId:obstacle.id}},cell);
           }
           continue;
         }
         doorCost=doorAttemptTime;
       }
-      enqueue({x,y,heading,carrying:cell.carrying,time:cell.time+(1+turns)*movementTime+doorCost,firstStep:cell.firstStep??{heading},
+      enqueue({x,y,heading,previous:cell,carrying:cell.carrying,time:cell.time+(1+turns)*movementTime+doorCost,firstStep:cell.firstStep??{heading},
         cleared:cell.cleared||destination===clearedSlot});
     }
   }
-  if(evidence.size)return {routes:[...evidence.values()],reachesEvidence:true};
+  if(run.returning||evidence.size)return {routes:[...evidence.values()],reachesEvidence:true};
   const alternatives=[...exploration.values(),...tools.values()];
   for(const route of tools.values())remember(exploration,route);
   return {routes:[...exploration.values()],alternatives,reachesEvidence:false};
 }
-function planRoute(run,photo){
-  const baseline=routeOptions(run,photo);
+function planRoute(run,targets){
+  const exit=!run.returning&&!targets.length&&adjacentExit(run);
+  if(exit){
+    const {heading,door}=exit;
+    const delta=Math.abs(heading-run.room.robot.heading);
+    const route={strategy:'explore',goal:{x:door.x,y:door.y},step:{heading},
+      time:(1+Math.min(delta,4-delta))*run.movementTime+(door.open?0:doorAttemptTime)+unknownRouteTime,
+      uncertainty:unknownRouteTime};
+    paths.set(route,[key(run.room.robot.x,run.room.robot.y),key(door.x,door.y)]);
+    return chooseRoute(run,[route]);
+  }
+  const baseline=routeOptions(run,targets);
   const penalties=riskPenalties[run.carefulness];
   const relocations=[];
   for(const object of run.observedObjects){
-    for(const destination of relocationDestinations(run,object.id)){
-      const projected=routeOptions(run,photo,{object,destination});
+    for(const destination of relocationDestinations(run,object.id,[run.specification.room.configuration.robot])){
+      const projected=routeOptions(run,targets,{object,destination});
       if(baseline.reachesEvidence&&!projected.reachesEvidence)continue;
       const route=projected.routes.reduce((best,next)=>!best||next.time<best.time?next:best,null);
       if(!route)continue;
       const risk=isLightObstacle(object)?penalties.lightRelocation:penalties.heavyRelocation;
       relocations.push({...route,strategy:'relocate',time:route.time+relocationSeconds(object)+risk,risk,
         step:{action:'relocate_obstacle',targetId:object.id,destination}});
+      paths.set(relocations.at(-1),paths.get(route));
     }
   }
   return chooseRoute(run,[...baseline.routes,...relocations],[...(baseline.alternatives??baseline.routes),...relocations]);
 }
 
+function returnPlan(run){
+  run.returning=true;
+  const start=run.specification.room.configuration.robot;
+  const robot=run.room.robot;
+  if(sameTile(robot,start))return {action:'report_findings'};
+  const {step,decision}=planRoute(run,[]);
+  if(!step)return {action:'stop',reason:'return_blocked',decision};
+  if(step.action)return {...step,decision};
+  if(robot.heading!==step.heading)return {...turnToward(robot.heading,step.heading),decision};
+  const [dx,dy]=headings[robot.heading];
+  const door=run.observedObjects.find(o=>o.type==='door'&&!o.open&&o.x===robot.x+dx&&o.y===robot.y+dy);
+  return door?{action:'open_door',targetId:door.id,decision}:{action:'move',decision};
+}
+function returnStep(run){
+  const next=returnPlan(run);
+  return act(run,next.action,next.targetId,'simulation_tick',next);
+}
+
 function pilotRouteHint(run,pending,perception){
-  const planning={...run,pilotPlanning:true,random:()=>0,avoidedDoors:[...run.avoidedDoors],skippedLockedDoors:[...run.skippedLockedDoors],
+  const planning={...run,returning:false,pilotPlanning:true,random:()=>0,avoidedDoors:[...run.avoidedDoors],skippedLockedDoors:[...run.skippedLockedDoors],
     failedDoors:[...new Set([...run.failedDoors,...run.observedObjects.filter(object=>object.locked&&!object.open).map(object=>object.id)])]};
-  const {step,decision}=planRoute(planning,pending[0]);
+  const {step,decision}=planRoute(planning,pending);
   if(!step)return {stopReason:planning.skippedLockedDoors.length?'skip_locked_doors':planning.avoidedDoors.length?'door_policy'
     :planning.failedDoors.length?'locked_doors':relocationBlocked(run,pending)?'relocation_blocked':'search_exhausted'};
   const {goal,strategy}=decision.selected;
+  const path=paths.get(decision.selected);
   const {robot}=run.room;
-  if(step.heading!==undefined&&robot.heading!==step.heading)return {action:'turn',goal,strategy};
-  if(step.action)return {...step,goal,strategy};
+  if(step.heading!==undefined&&robot.heading!==step.heading)return {...turnToward(robot.heading,step.heading),goal,strategy,path};
+  if(step.action)return {...step,goal,strategy,path};
   const [dx,dy]=headings[robot.heading];
   const door=perception.objects.find(object=>object.type==='door'&&!object.open&&object.x===robot.x+dx&&object.y===robot.y+dy);
-  return {action:door?'open_door':'move',targetId:door?.id,goal,strategy};
+  return {action:door?'open_door':'move',targetId:door?.id,goal,strategy,path};
 }
 
 function pilotChoiceKey(pose,choice){
-  return [pose.x,pose.y,pose.heading,choice.action,choice.targetId??'',choice.destination?key(choice.destination.x,choice.destination.y):''].join(':');
+  return [pose.x,pose.y,pose.heading,choice.action,choice.direction??'',choice.targetId??'',choice.destination?key(choice.destination.x,choice.destination.y):''].join(':');
 }
 
 export function simulationPilotTurn(run){
@@ -303,8 +431,10 @@ export function simulationPilotTurn(run){
   const adjacent=object=>Math.abs(object.x-pose.x)+Math.abs(object.y-pose.y)===1;
   const pending=run.observedObjects.filter(object=>object.type==='fire_picture'&&!run.confirmed.includes(object.id));
   const memory=run.pilotMemory;
-  const hint=pilotRouteHint(run,pending,perception);
-  let candidates=[{action:'turn'}];
+  const headingHome=run.returning||(run.confirmed.length&&options.searchGoal==='first');
+  const scan=headingHome?null:scanTurn(run,pending);
+  const hint=headingHome?{}:scan?{...scan,strategy:'scan',goal:{x:pose.x,y:pose.y}}:pilotRouteHint(run,pending,perception);
+  let candidates=[hint.direction?{action:'turn',direction:hint.direction}:{action:'turn'}];
   const [dx,dy]=headings[pose.heading],front={x:pose.x+dx,y:pose.y+dy};
   const reversing=sameTile(front,memory.previousTile);
   if((!reversing||hint?.action==='move')&&perception.visible.includes(key(front.x,front.y))
@@ -327,24 +457,24 @@ export function simulationPilotTurn(run){
     candidates.push({action:'pick_up',targetId:doorToolKitId});
   const hintedAction=candidates.find(choice=>pilotChoiceKey(pose,choice)===pilotChoiceKey(pose,hint));
   const captures=candidates.filter(choice=>choice.action==='take_photo'||choice.action==='record_observation');
-  const localScan=run.room.smoke&&run.scanned[key(pose.x,pose.y)].length<4;
-  if(run.confirmed.length&&options.searchGoal==='first'){
-    candidates=[{action:'report_findings'}];
+
+  if(headingHome||(run.confirmed.length&&!captures.length&&!hint.action)){
+    const {decision,...choice}=returnPlan(run);
+    if(choice.action==='move'&&reversing)choice.backtrack={strategy:'return',goal:{x:start.x,y:start.y}};
+    if(decision?.selected)paths.set(choice,paths.get(decision.selected));
+    candidates=[choice];
   }else if(captures.length){
     candidates=captures;
   }else{
-    const forwardIsNew=!run.visited.includes(key(front.x,front.y));
-    candidates=candidates.filter(choice=>choice===hintedAction
-      || (choice.action==='turn'&&localScan)
-      || (choice.action==='move'&&forwardIsNew&&memory.stepsWithoutProgress<8));
-    if(!candidates.length)candidates=run.confirmed.length?[{action:'report_findings'}]
-      :[{action:'stop',reason:hint.stopReason??'pilot_stopped'}];
+    if(hintedAction&&hint.path)paths.set(hintedAction,hint.path);
+    candidates=candidates.filter(choice=>choice===hintedAction);
+    if(!candidates.length)candidates=[{action:'stop',reason:hint.stopReason??'pilot_stopped'}];
   }
   const map={observedCells:run.known,visitedCells:run.visited,scannedHeadings:run.scanned,
     objectsByCell:Object.fromEntries(run.observedObjects.map(object=>[key(object.x,object.y),object])),
     previousTile:memory.previousTile,traversals:memory.traversals,stepsWithoutProgress:memory.stepsWithoutProgress};
   const hintIndex=candidates.indexOf(hintedAction);
-  const guidance=hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
+  const guidance=run.returning?{goal:{x:start.x,y:start.y},strategy:'return',choice:0}:hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
   return {revision:run.missionRevision,candidates,observation:{pose,start,smoke:run.room.smoke,
     visible:perception.visible,map,guidance,
     actionAttempts:candidates.map(choice=>memory.choices[pilotChoiceKey(pose,choice)]??0),
@@ -364,7 +494,7 @@ export function applyPilotChoice(run,choice,trigger='ai_simulation'){
       for(const door of run.observedObjects.filter(object=>object.locked&&!object.open))
         if(!run.failedDoors.includes(door.id))run.failedDoors.push(door.id);
     }
-    run.scanCoverageLimited=run.room.smoke&&Object.values(run.scanned).some(scanned=>scanned.length<4);
+    run.scanCoverageLimited=run.room.smoke&&run.thoroughness==='low'&&Object.values(run.scanned).some(scanned=>scanned.length<4);
     run.relocationBlocked=relocationBlocked(run,pending);
   }
   const memory=run.pilotMemory,from={...run.room.robot};
@@ -390,31 +520,26 @@ export function stepSimulation(run) {
     return act(run,'stop',null,'simulation_tick',{reason:'step_limit'});
   run.autonomousSteps++;
   const perception=observe(run), robot=run.room.robot;
-  if (run.confirmed.length&&options.searchGoal==='first') return act(run,'report_findings',null,'simulation_tick');
+  if(run.returning||(run.confirmed.length&&options.searchGoal==='first')) return returnStep(run);
   const pending=run.observedObjects.filter(o => o.type==='fire_picture' && !run.confirmed.includes(o.id));
-  const photo=pending.find(o=>perception.objects.some(seen=>seen.id===o.id)&&Math.abs(o.x-robot.x)+Math.abs(o.y-robot.y)<=1)||pending[0];
-  const scanHeadings=run.thoroughness==='low'?2:4;
-  // High thoroughness finishes a full local scan before pursuing an observed target.
-  if(run.room.smoke&&(!photo||run.thoroughness==='high')&&run.scanned[key(robot.x,robot.y)].length<scanHeadings)
-    return act(run,'turn',null,'simulation_tick');
-  if(photo&&Math.abs(photo.x-robot.x)+Math.abs(photo.y-robot.y)<=1){
-    if(perception.objects.some(o=>o.id===photo.id))
-      return act(run,options.evidence==='photo'?'take_photo':'record_observation',photo.id,'simulation_tick');
-    if(run.room.smoke&&run.thoroughness==='high')return act(run,'turn',null,'simulation_tick');
-  }
-  const {step,decision}=planRoute(run,photo);
+  const photo=pending.find(o=>perception.objects.some(seen=>seen.id===o.id)&&Math.abs(o.x-robot.x)+Math.abs(o.y-robot.y)<=1);
+  const scan=scanTurn(run,pending);
+  if(scan&&(!photo||(run.room.smoke&&run.thoroughness==='high')))
+    return act(run,'turn',null,'simulation_tick',scan);
+  if(photo)return act(run,options.evidence==='photo'?'take_photo':'record_observation',photo.id,'simulation_tick');
+  const {step,decision}=planRoute(run,pending);
   if (step) {
-    if(step.heading!==undefined&&robot.heading!==step.heading)return act(run,'turn',null,'simulation_tick',{decision});
+    if(step.heading!==undefined&&robot.heading!==step.heading)return act(run,'turn',null,'simulation_tick',{...turnToward(robot.heading,step.heading),decision});
     if(step.action)return act(run,step.action,step.targetId,'simulation_tick',{destination:step.destination,decision});
     const [dx,dy]=headings[robot.heading];
     const door=perception.objects.find(o=>o.type==='door'&&!o.open&&o.x===robot.x+dx&&o.y===robot.y+dy);
     return door ? act(run,'open_door',door.id,'simulation_tick',{decision}) : act(run,'move',null,'simulation_tick',{decision});
   }
-  run.scanCoverageLimited=run.room.smoke&&Object.values(run.scanned).some(headings=>headings.length<4);
+  run.scanCoverageLimited=run.room.smoke&&run.thoroughness==='low'&&Object.values(run.scanned).some(headings=>headings.length<4);
   if(run.confirmed.length){
     run.searchExhausted=true;
     run.relocationBlocked=relocationBlocked(run,pending);
-    return act(run,'report_findings',null,'simulation_tick',{decision});
+    return returnStep(run);
   }
   const reason=run.skippedLockedDoors.length?'skip_locked_doors':run.avoidedDoors.length?'door_policy':run.failedDoors.length?'locked_doors'
     :relocationBlocked(run,pending)?'relocation_blocked':run.scanCoverageLimited?'scan_coverage_limited':'search_exhausted';

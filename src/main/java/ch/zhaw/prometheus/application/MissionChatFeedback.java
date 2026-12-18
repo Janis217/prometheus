@@ -19,7 +19,7 @@ record MissionChatFeedback(String status, String message, List<IntentIssue> issu
         var defaults = selection.simulationOptions();
         var avoid = bool(draft.getOrDefault("avoidClosedDoors", Boolean.toString("avoid_closed".equals(defaults.doors()))));
         var intent = new MissionIntent(1d, room.id(), (double) room.revision(), value(draft, "objective"),
-                value(draft, "target"), new Preferences(draft.getOrDefault("speed", "balanced"),
+                value(draft, "target"), new Preferences(draft.getOrDefault("speed", "high"),
                         draft.getOrDefault("thoroughness", "balanced"), draft.getOrDefault("carefulness", "balanced")),
                 new HardConstraints(avoid, bool(draft.getOrDefault("skipLockedDoors", "true"))));
         String doorDefault = avoid == null ? defaults.doors() : avoid ? "avoid_closed" : "open_unlocked";

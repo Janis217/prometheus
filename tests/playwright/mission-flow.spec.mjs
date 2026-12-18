@@ -78,7 +78,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await builder.locator('[data-room="candidate-picture"]').selectOption({label:'Fire picture (4, 1)'});
     await builder.locator('[data-room="candidate-x"]').fill('5');await builder.locator('[data-room="candidate-y"]').fill('4');
     await builder.locator('[data-room="candidate-add"]').click();
-    await expect(builder.locator('[data-x="5"][data-y="4"]')).toHaveText('F?');
+    await expect(builder.locator('[data-x="5"][data-y="4"]')).toHaveAttribute('data-icon','fire_candidate');
     await builder.locator('#room-name').fill('Clean flow room');await builder.locator('#save-room').click();
     await expect(builder.locator('#library-status')).toContainText('Saved Clean flow room');
     const roomId=await builder.locator('#saved-rooms').inputValue();
@@ -108,7 +108,8 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     const messages=page.getByTestId('mission-chat-messages');
     await expect(messages).toContainText('Clean flow room, revision 1');
     await expect(review).toContainText('Find printed fire indicator');
-    await expect(review.locator('dd',{hasText:'balanced'})).toHaveCount(3);
+    await expect(review.locator('dd',{hasText:'balanced'})).toHaveCount(2);
+    await expect(review.locator('dd',{hasText:'high'})).toHaveCount(1);
     await say('Bad extraction fixture');
     await expect(status).toContainText('ready to retry');
     await expect(input).toHaveValue('Bad extraction fixture');
@@ -185,7 +186,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await page.evaluate(()=>{window.originalOpen=window.open;window.open=()=>null;});
     await page.getByTestId('mission-run-external').click();
     await expect(page.getByTestId('mission-run-status')).toContainText('Allow a new tab');
-    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}`);
+    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=icons-7`);
     await page.evaluate(()=>{window.open=window.originalOpen;});
     const simulationPopup=page.waitForEvent('popup');await page.getByTestId('mission-run-external').click();const player=await simulationPopup;
     await expect(player.locator('#player-title')).toHaveText('Clean flow mission');
@@ -201,13 +202,13 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
       expect.objectContaining({type:'door',x:3,y:3,locked:true,open:false,toolsCanOpen:true}));
     expect(player.url()).not.toContain(code);expect(await player.evaluate(()=>window.opener)).toBeNull();
     await expect(player.locator('#player-phase')).toHaveText('Ready');await expect(player.locator('#timeline li')).toHaveCount(0);
-    await expect(player.locator('#scene [data-x="0"][data-y="0"]')).toHaveText('→');
+    await expect(player.locator('#scene [data-x="0"][data-y="0"]')).toHaveAttribute('data-icon','robot_east');
     const originalPicture=player.locator('#scene [data-x="4"][data-y="1"]');
     const alternatePicture=player.locator('#scene [data-x="5"][data-y="4"]');
-    await expect(originalPicture).toHaveText('F?');
-    await expect(alternatePicture).toHaveText('F?');
-    await expect(player.locator('#scene [data-x="2"][data-y="2"]')).toHaveText('P');
-    await expect(player.locator('#scene [data-x="4"][data-y="3"]')).toHaveText('■');
+    await expect(originalPicture).toHaveAttribute('data-icon','fire_candidate');
+    await expect(alternatePicture).toHaveAttribute('data-icon','fire_candidate');
+    await expect(player.locator('#scene [data-x="2"][data-y="2"]')).toHaveAttribute('data-icon','picture');
+    await expect(player.locator('#scene [data-x="4"][data-y="3"]')).toHaveAttribute('data-icon','wall');
     await expect(player.locator('#scene [data-x="5"][data-y="2"]')).toHaveAttribute('title',/bin/);
     await expect(player.locator('#scene [data-x="1"][data-y="5"]')).toHaveAttribute('title',/cabinet/);
     await expect(player.locator('#scene [data-x="4"][data-y="2"]')).toHaveAttribute('title',/door, unlocked, closed, opens toward north/);
@@ -223,14 +224,14 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await expect(player.locator('#pose')).toContainText('Door tools: at start');
     const chairSource=player.locator('#scene [data-x="3"][data-y="5"]');
     const chairDestination=player.locator('#scene [data-x="4"][data-y="5"]');
-    await expect(chairSource).toHaveText('C');
+    await expect(chairSource).toHaveAttribute('data-icon','chair');
     await player.locator('#pick-up-tools').click();
-    await expect(chairDestination).toHaveText('C');
+    await expect(chairDestination).toHaveAttribute('data-icon','chair');
     await expect(player.locator('#timeline')).toContainText('Picked up door tools.');
     await expect(player.locator('#pose')).toContainText('Door tools: carried');
     await expect(player.locator('#pick-up-tools')).toBeDisabled();
     await player.locator('#pause').click();await player.clock.runFor(950);await player.locator('#pause').click();
-    await expect(originalPicture).toHaveText('F');
+    await expect(originalPicture).toHaveAttribute('data-icon','fire_picture');
     await expect(alternatePicture).toBeEmpty();
     await expect(randomDoor).toHaveAttribute('title',/door, unlocked, open/);
     await expect(randomTile).toBeEmpty();
@@ -261,19 +262,19 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await player.screenshot({path:'target/mission-player-mobile.png',fullPage:true});
     await player.reload();await expect(player.locator('#player-phase')).toHaveText('Ready');await expect(player.locator('#timeline li')).toHaveCount(0);
     await expect(randomDoor).toHaveAttribute('title',/door, random at run start/);
-    await expect(randomTile).toHaveText('?');
-    await expect(originalPicture).toHaveText('F?');
-    await expect(alternatePicture).toHaveText('F?');
+    await expect(randomTile).toHaveAttribute('data-icon','random_obstacle');
+    await expect(originalPicture).toHaveAttribute('data-icon','fire_candidate');
+    await expect(alternatePicture).toHaveAttribute('data-icon','fire_candidate');
     await player.evaluate(()=>{Math.random=()=>0.99;});
     await player.locator('#start').click();
     await expect(player.locator('#pose')).toContainText('Door tools: at start');
     await expect(player.locator('#pick-up-tools')).toBeEnabled();
-    await expect(chairSource).toHaveText('C');
+    await expect(chairSource).toHaveAttribute('data-icon','chair');
     await player.clock.runFor(450);
-    await expect(chairDestination).toHaveText('C');
+    await expect(chairDestination).toHaveAttribute('data-icon','chair');
     await player.locator('#stop').click();
     await expect(originalPicture).toBeEmpty();
-    await expect(alternatePicture).toHaveText('F');
+    await expect(alternatePicture).toHaveAttribute('data-icon','fire_picture');
     await expect(randomTile).toHaveAttribute('title',/cabinet/);
     // A new saved revision invalidates the open simulation tab.
     await player.clock.pauseAt(await player.evaluate(()=>Date.now()+100));
@@ -527,12 +528,12 @@ test('the player rejects a contested relocation and clears the approach on retry
   await page.getByRole('button',{name:'Move obstacle'}).click();
   await expect(page.locator('#timeline')).toContainText('blocked [DESTINATION_OCCUPIED]');
   await expect(page.locator('#player-status')).toContainText('The obstacle stayed in place.');
-  await expect(page.locator('#scene [data-x="1"][data-y="1"]')).toHaveText('B');
-  await expect(page.locator('#scene [data-x="1"][data-y="0"]')).toHaveText('C');
+  await expect(page.locator('#scene [data-x="1"][data-y="1"]')).toHaveAttribute('data-icon','bin');
+  await expect(page.locator('#scene [data-x="1"][data-y="0"]')).toHaveAttribute('data-icon','chair');
   await expect(destination.locator('option')).toHaveText('(2, 1)');
   await page.getByRole('button',{name:'Move obstacle'}).click();
   await expect(page.locator('#scene [data-x="1"][data-y="1"]')).toBeEmpty();
-  await expect(page.locator('#scene [data-x="2"][data-y="1"]')).toHaveText('B');
+  await expect(page.locator('#scene [data-x="2"][data-y="1"]')).toHaveAttribute('data-icon','bin');
   await expect(page.locator('#timeline')).toContainText('in 2 simulated seconds');
   const downloaded=page.waitForEvent('download');await page.locator('#export-run').click();
   const report=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
@@ -661,7 +662,7 @@ test('the player stops with a blockage after a heavy obstacle proves immovable',
   await expect(page.locator('#timeline')).toContainText('OBSTACLE_IMMOVABLE');
   await expect(page.locator('#timeline')).toContainText('RELOCATION_BLOCKED');
   await expect(page.getByText('Replanned after obstacle immovable',{exact:true})).toBeVisible();
-  await expect(page.locator('#scene [data-x="1"][data-y="0"]')).toHaveText('▣');
+  await expect(page.locator('#scene [data-x="1"][data-y="0"]')).toHaveAttribute('data-icon','cabinet');
 });
 
 test('simulation refuses missing mission data or invalid access without a fallback room',async({page})=>{

@@ -1,8 +1,8 @@
 import { missionText, executionText, eventText, supportedDemo } from './mission-presentation.js';
 import { mountMissionWizard } from './mission-wizard.js';
-import { mountMissionChat } from './mission-chat.js';
-import { taskSpecification, taskSpecificationText } from './task-specification.js';
-import { renderRoomPreview } from './mission-rooms.js';
+import { mountMissionChat } from './mission-chat.js?v=icons-7';
+import { taskSpecification, taskSpecificationText } from './task-specification.js?v=icons-7';
+import { renderRoomPreview } from './mission-rooms.js?v=icons-7';
 
 // Credentials stay in the password field only; never in storage, URLs or technical details.
 export function mountMissionReview(root, getScope, {createNew,openSaved,separateSimulation=false} = {}) {
@@ -113,7 +113,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('mission-run-external').disabled=busy||!canRun;
     const sameTab=find('mission-run-same-tab');
     sameTab.hidden=!canRun||busy||!separateSimulation;
-    if(canRun) sameTab.href=`simulation.html?mission=${encodeURIComponent(getScope().agentId)}`;
+    if(canRun) sameTab.href=`simulation.html?mission=${encodeURIComponent(getScope().agentId)}&v=icons-7`;
   }
   function render() {
     const m = mission();
@@ -279,7 +279,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
   find('mission-edit').onclick=()=>setupInput.start();
   find('mission-run-external').onclick=()=>{
     if(find('mission-run-external').disabled)return;
-    const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}`,'_blank');
+    const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}&v=icons-7`,'_blank');
     if(tab){tab.opener=null;find('mission-run-status').textContent='Press Start in the simulation tab.';}
     else find('mission-run-status').textContent='Allow a new tab, then click Run simulation again.';
   };
