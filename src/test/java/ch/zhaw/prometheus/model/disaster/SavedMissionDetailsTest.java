@@ -7,6 +7,17 @@ import com.google.gson.*;
 import ch.zhaw.prometheus.model.Storage;
 
 class SavedMissionDetailsTest {
+    @Test void startingDoorToolsRoundTripAndLegacyMissionsLeaveThemAtEntry() {
+        var input=details(room());var storage=new Storage();
+        var options=new SavedMissionDetails.SimulationOptions(1,"first","photo","open_unlocked",100,true);
+        SavedMissionDetails.write(storage,new SavedMissionDetails.Input(input.name(),input.room(),options),1);
+        assertTrue(SavedMissionDetails.read(storage.toMap()).simulationOptions().startWithDoorTools());
+        var meta=storage.toMap().get(SavedMissionDetails.KEY).getAsJsonObject().deepCopy();
+        meta.getAsJsonObject("simulationOptions").remove("startWithDoorTools");
+        storage.put(SavedMissionDetails.KEY,meta);
+        assertFalse(SavedMissionDetails.read(storage.toMap()).simulationOptions().startWithDoorTools());
+    }
+
     @Test void simulationControlsPersistValidateAndDefaultLegacyRecords() {
         var input=details(room());var storage=new Storage();
         var options=new SavedMissionDetails.SimulationOptions(1,"all","observation","avoid_closed",37);

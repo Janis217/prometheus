@@ -1,6 +1,6 @@
 // A review/export projection of the backend mission. It grants no execution authority.
-import {parseScenario} from './room-artifacts.js?v=icons-7';
-import {simulationOptions} from './room-simulation.js?v=icons-7';
+import {parseScenario} from './room-artifacts.js?v=kit-8';
+import {simulationOptions} from './room-simulation.js?v=route-9';
 const printedObjective='Find printed fire indicator';
 const preferenceFields=['speed','thoroughness','carefulness'];
 const constraintFields=['avoidClosedDoors','skipLockedDoors'];
@@ -78,6 +78,9 @@ export function taskSpecificationText(specification) {
   return [
     'Task: inspect a room for printed fire indicators and report the requested evidence.',
     `Instructions: ${specification.simulationOptions.searchGoal==='first'?'first finding':'all reachable findings'}; ${specification.simulationOptions.evidence==='photo'?'simulated photos':'observations only'}; ${specification.simulationOptions.doors==='open_unlocked'?'try opening doors':'avoid closed doors'}; maximum ${specification.simulationOptions.stepLimit} autonomous steps.`,
+    specification.simulationOptions.startWithDoorTools?'Door tools carried from the start.':
+      specification.intent?.hardConstraints.skipLockedDoors||specification.simulationOptions.doors==='avoid_closed'
+        ?'Door tools remain at the entry under this door policy.':'Fetch door tools from the entry if needed.',
     `Required sensing: ${specification.requiredSensing.map(humanize).join(', ')}.`,
     `Required behaviour: ${specification.requiredBehaviour.map(humanize).join(', ')}.`,
     `Room: ${specification.room.location || 'not specified'}; boundary: ${specification.room.boundary || 'not specified'}.`,

@@ -1,5 +1,5 @@
-import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=icons-7';
-import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=icons-7';
+import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=kit-8';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=kit-8';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);
@@ -49,7 +49,7 @@ function openDoor(run,p,useTools){
     return blocked('DOOR_WRONG_SIDE','Approach along the door swing axis.',{doorId:target.id,open:false,opensToward:target.opensToward});
   if(useTools){
     if(target.open||!target.locked)return blocked('DOOR_NOT_LOCKED','Select a closed, locked door.');
-    if(!run.inventory.doorTools)return blocked('TOOLS_REQUIRED','Pick up the simulated door tools first.');
+    if(!run.inventory.doorTools)return blocked('TOOLS_REQUIRED','The robot must collect the door tools at the entry first.');
   }else if(target.locked&&!target.open){if(!run.failedDoors.includes(target.id))run.failedDoors.push(target.id);return blocked('DOOR_LOCKED','Door is locked.',{doorId:target.id,open:false,locked:true});}
   if(!target.open&&requiredMethod&&p.method!==requiredMethod)
     return blocked('DOOR_WRONG_METHOD',`Use ${requiredMethod} from this side.`,

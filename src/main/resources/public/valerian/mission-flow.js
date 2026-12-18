@@ -12,7 +12,7 @@ async function openMission(id=null){
       if(!response.ok)throw new Error(`Unable to create the mission (${response.status}). Try again.`);
       id=(await response.json()).id;
     }
-    location.assign(`cockpit.html?setup=mission&agentId=${encodeURIComponent(id)}&v=icons-7`);
+    location.assign(`cockpit.html?setup=mission&agentId=${encodeURIComponent(id)}&v=kit-8`);
   }catch(error){message(error);}finally{busy=false;el('start-mission').disabled=false;}
 }
 // The mission chat opens in the cockpit. Room editing and playback use their own tabs.

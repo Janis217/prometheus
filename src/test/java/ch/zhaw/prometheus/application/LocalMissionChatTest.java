@@ -17,7 +17,18 @@ class LocalMissionChatTest {
         assertFalse(defaults.has("thoroughness"));
         assertFalse(defaults.has("carefulness"));
         assertEquals("high", defaults.get("speed").getAsString());
-        assertEquals("true", defaults.get("skipLockedDoors").getAsString());
+        assertEquals("false", defaults.get("skipLockedDoors").getAsString());
+    }
+
+    @Test void startingEquipmentIsIndependentOfPermissionAndDoorRestrictions() {
+        var request = LocalMissionChat.extract("Find the fire image and bring the door tools with you.", Map.of());
+        assertEquals("true", request.get("startWithDoorTools").getAsString());
+        assertEquals("printed_fire_indicator", request.get("target").getAsString());
+        var changed = LocalMissionChat.extract("Fetch door tools only if needed.", Map.of("startWithDoorTools","true"));
+        assertEquals("false", changed.get("startWithDoorTools").getAsString());
+        var restricted = LocalMissionChat.extract("Start with door tools. Skip locked doors.", Map.of());
+        assertEquals("true", restricted.get("skipLockedDoors").getAsString());
+        assertFalse(LocalMissionChat.extract("Allow tools for locked doors.", Map.of()).has("startWithDoorTools"));
     }
 
     @Test void returnToEntryIsPartOfTheSearchAndDoesNotMaskOtherActions() {
@@ -47,6 +58,6 @@ class LocalMissionChatTest {
         assertFalse(patch.has("speed"));
         assertFalse(patch.has("thoroughness"));
         assertTrue(patch.get("unsupportedAction").isJsonNull());
-        assertEquals("true", patch.get("skipLockedDoors").getAsString());
+        assertEquals("false", patch.get("skipLockedDoors").getAsString());
     }
 }

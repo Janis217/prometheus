@@ -124,6 +124,7 @@ test('a fully surveyed empty room needs no movement',async({page})=>{
 
 test('autonomous search returns for tools and opens the only exit',async({page})=>{
   await mount(page);
+  await expect(page.locator('[data-room="pick-up-tools"], [data-room-action="pick_up"]')).toHaveCount(0);
   await room(page,'tool').selectOption('wall');await slot(page,0,1).click();await slot(page,1,1).click();
   await room(page,'tool').selectOption('door');await room(page,'door-state').selectOption('locked');
   await room(page,'door-tools').check();await slot(page,2,0).click();
@@ -464,4 +465,24 @@ test('player shows room icons and updates a door in both views as it opens',asyn
   await page.clock.runFor(450);
   for(const cell of await door.all())await expect(cell).toHaveAttribute('data-door','open');
   await page.screenshot({path:'target/room-icons-live.png'});
+});
+
+test('mission settings let the operator choose starting equipment and preserve it on edit',async({page})=>{
+  await page.evaluate(async()=>{
+    const {mountMissionRoomPicker}=await import('/valerian/mission-rooms.js');
+    const {createRoom}=await import('/valerian/room-world.js');
+    const {scenarioDocument}=await import('/valerian/room-artifacts.js');
+    const saved={name:'Search',room:{id:'00000000-0000-0000-0000-000000000001',revision:1,name:'Training',
+      configuration:JSON.stringify(scenarioDocument(createRoom()))}};
+    const root=document.querySelector('#root');
+    window.edit=details=>{window.picker=mountMissionRoomPicker(root,details);};
+    window.edit(saved);
+  });
+  const tools=page.getByRole('combobox',{name:'Door tools',exact:true});
+  await expect(tools).toHaveValue('false');
+  await tools.selectOption('true');
+  await page.evaluate(()=>window.edit(window.picker.read()));
+  await expect(tools).toHaveValue('true');
+  await tools.selectOption('false');
+  expect(await page.evaluate(()=>window.picker.read().simulationOptions.startWithDoorTools)).toBe(false);
 });

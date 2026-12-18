@@ -41,7 +41,7 @@ let missionReviewUi = null;
 let readableMissionSpeech = text => text;
 async function ensureMissionReviewUi() {
   if (!missionReviewUi) {
-    const { mountMissionReview } = await import("./mission-review.js?v=icons-7");
+    const { mountMissionReview } = await import("./mission-review.js?v=kit-8");
     ({ readableMissionSpeech } = await import("./mission-presentation.js"));
     const missionPanel = document.getElementById("mission_review_panel");
     const cockpitGrid = missionSetupMode ? document.querySelector("#cockpit_shell > .cockpit-grid") : null;

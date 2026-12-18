@@ -27,7 +27,7 @@ public class MissionChatService {
     public record Result(Map<String, String> draft, MissionChatFeedback feedback, int expectedRevision) {}
 
     private static final Set<String> FIELDS = Set.of("objective", "target", "searchGoal", "evidence",
-            "speed", "thoroughness", "carefulness", "avoidClosedDoors", "skipLockedDoors", "doors", "stepLimit",
+            "speed", "thoroughness", "carefulness", "avoidClosedDoors", "skipLockedDoors", "startWithDoorTools", "doors", "stepLimit",
             "unsupportedAction");
     private static final String EXTRACTION = """
             Extract a disaster inspection mission draft for a browser room simulation.
@@ -50,6 +50,9 @@ public class MissionChatService {
             For a request to return after the search, preserve the search settings and do not flag the return as unsupported.
             Use unsupportedAction for explicit requests beyond the supported search, evidence capture and return to entry,
             even if they also ask for a supported search. Clear it if the operator replaces that request with a supported one.
+            Door tools are supported. Set startWithDoorTools true for instructions to bring or carry door tools
+            from the start. Set it false to leave them at the entry and fetch them only if needed.
+            Permission to use tools alone does not mean starting with them. Preserve explicit door restrictions.
             Other fields: searchGoal (first/all), evidence (photo/observation), doors (avoid_closed/open_unlocked),
             speed, thoroughness, carefulness (low/balanced/high),
             avoidClosedDoors, skipLockedDoors (true/false), stepLimit (whole number).
@@ -108,7 +111,7 @@ public class MissionChatService {
                 var value = entry.getValue();
                 if (value.isJsonNull()) draft.remove(entry.getKey());
                 else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
-                        && Set.of("avoidClosedDoors", "skipLockedDoors").contains(entry.getKey())) {
+                        && Set.of("avoidClosedDoors", "skipLockedDoors", "startWithDoorTools").contains(entry.getKey())) {
                     draft.put(entry.getKey(), value.getAsString());
                 } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
                         && "stepLimit".equals(entry.getKey()) && value.getAsString().length() <= 300) {

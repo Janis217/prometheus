@@ -1,8 +1,8 @@
-import {projectMap} from './robot-map.js?v=icons-7';
-import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=icons-7';
-export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=icons-7';
-import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=icons-7';
-import {executeSimulationAction} from './simulation-action-executor.js?v=icons-7';
+import {projectMap} from './robot-map.js?v=kit-8';
+import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=kit-8';
+export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=kit-8';
+import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=kit-8';
+import {executeSimulationAction} from './simulation-action-executor.js?v=kit-8';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -31,13 +31,14 @@ function resolveFirePictures(room,random){
     delete picture.candidatePositions;
   }
 }
-export const defaultSimulationOptions = Object.freeze({version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:512});
+export const defaultSimulationOptions = Object.freeze({version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:512,startWithDoorTools:false});
 export function simulationOptions(input){
   if(input==null)return {...defaultSimulationOptions};
+  if(input.startWithDoorTools!==undefined&&typeof input.startWithDoorTools!=='boolean')throw new Error('Choose a valid door tool setting.');
   if(input.version!==1||!['first','all'].includes(input.searchGoal)||!['photo','observation'].includes(input.evidence)
     ||!['open_unlocked','avoid_closed'].includes(input.doors)||!Number.isSafeInteger(input.stepLimit)||input.stepLimit<1||input.stepLimit>512)
     throw new Error('Choose valid simulation controls: first/all, photo/observation, door policy and a whole-number step limit from 1 to 512.');
-  return {version:1,searchGoal:input.searchGoal,evidence:input.evidence,doors:input.doors,stepLimit:input.stepLimit};
+  return {version:1,searchGoal:input.searchGoal,evidence:input.evidence,doors:input.doors,stepLimit:input.stepLimit,startWithDoorTools:input.startWithDoorTools??false};
 }
 export function startSimulation(room, specification, {beforeAction=null,random=Math.random}={}) {
   if(beforeAction!==null&&typeof beforeAction!=='function')throw new Error('Simulation beforeAction must be a function.');
@@ -69,7 +70,7 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
   bound.execution = {mode:'simulation_only',started:true,roomSimulatorReady:true};
   return {room:structuredClone(room), missionRevision:specification.missionRevision,
     roomRevision:room.revision, simulation:true, phase:'running', events:[], known:[], visited:[], photographed:[],
-    inventory:{doorTools:false},
+    inventory:{doorTools:bound.simulationOptions.startWithDoorTools},
     damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,
     observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], resistantDoors:[], avoidedDoors:[], skippedLockedDoors:[], scanned:{}, autonomousSteps:0,
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
@@ -155,9 +156,16 @@ export function act(run,action,targetId,trigger='operator',context={}) {
 export function relocationDestinations(run,targetId,intendedRoute=[]){
   const robot=run.room.robot;
   const target=run.observedObjects.find(object=>object.id===targetId);
-  if(!isRelocatableObstacle(target)||run.immovableObstacles.includes(targetId)
-    ||Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)!==1
+  if(!target||Math.abs(target.x-robot.x)+Math.abs(target.y-robot.y)!==1
     ||!visibleCells(run.room).has(key(target.x,target.y)))return [];
+  return mappedDestinations(run,target,intendedRoute);
+}
+
+// Memory can justify returning to an obstacle, but only current perception
+// and arm's reach can justify moving it.
+function mappedDestinations(run,target,intendedRoute){
+  if(!isRelocatableObstacle(target)||run.immovableObstacles.includes(target.id))return [];
+  const robot=run.room.robot,targetId=target.id;
   const known=new Set(run.known);
   const occupied=new Set([key(robot.x,robot.y),
     ...run.observedObjects.map(object=>key(object.x,object.y)),
@@ -264,7 +272,7 @@ function routeOptions(run,targets,relocation){
   }
   const skipLocked=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
   const toolDoors=new Set((!relocation||run.pilotPlanning)&&!skipLocked&&options.doors==='open_unlocked'?run.observedObjects
-    .filter(door=>door.type==='door'&&door.locked&&!door.open&&run.failedDoors.includes(door.id)&&!run.resistantDoors.includes(door.id))
+    .filter(door=>door.type==='door'&&door.locked&&!door.open&&(run.inventory.doorTools||run.failedDoors.includes(door.id))&&!run.resistantDoors.includes(door.id))
     .map(door=>door.id):[]);
   const stateKey=({x,y,heading,carrying,firstStep,cleared})=>`${key(x,y)},${heading},${carrying},${stepKey(firstStep)},${cleared}`;
   const initial={...robot,carrying:run.inventory.doorTools,time:0,firstStep:null,cleared:!relocation};
@@ -340,7 +348,7 @@ function routeOptions(run,targets,relocation){
           continue;
         }
         if(doorOpeningMethod(obstacle,cell)===null)continue;
-        if(run.failedDoors.includes(obstacle.id)){
+        if(run.failedDoors.includes(obstacle.id)||toolDoors.has(obstacle.id)){
           if(cell.cleared&&cell.carrying&&toolDoors.has(obstacle.id)){
             const time=cell.time+turns*movementTime+doorAttemptTime+uncertainLockTime;
             remember(tools,{strategy:'tools',goal:{id:obstacle.id,x,y},time,uncertainty:uncertainLockTime,
@@ -373,16 +381,36 @@ function planRoute(run,targets){
   const baseline=routeOptions(run,targets);
   const penalties=riskPenalties[run.carefulness];
   const relocations=[];
+  const start=run.specification.room.configuration.robot;
   for(const object of run.observedObjects){
-    for(const destination of relocationDestinations(run,object.id,[run.specification.room.configuration.robot])){
+    if(!isRelocatableObstacle(object))continue;
+    const available=relocationDestinations(run,object.id,[start]);
+    // Before declaring exhaustion, also test remembered furniture on routes
+    // to unexplored areas, known evidence or the entry.
+    const approach=!available.length;
+    if(approach&&baseline.routes.length)continue;
+    for(const destination of approach?mappedDestinations(run,object,[start]):available){
       const projected=routeOptions(run,targets,{object,destination});
       if(baseline.reachesEvidence&&!projected.reachesEvidence)continue;
       const route=projected.routes.reduce((best,next)=>!best||next.time<best.time?next:best,null);
       if(!route)continue;
       const risk=isLightObstacle(object)?penalties.lightRelocation:penalties.heavyRelocation;
-      relocations.push({...route,strategy:'relocate',time:route.time+relocationSeconds(object)+risk,risk,
-        step:{action:'relocate_obstacle',targetId:object.id,destination}});
-      paths.set(relocations.at(-1),paths.get(route));
+      const path=paths.get(route);
+      const obstacleIndex=path?.indexOf(key(object.x,object.y));
+      if(approach&&!(obstacleIndex>0))continue;
+      const option={...route,time:route.time+relocationSeconds(object)+risk,risk};
+      if(approach){
+        // Follow the projected path only up to the obstacle. Replan on every
+        // step, including after turning to see an adjacent object behind us.
+        option.strategy='approach_obstacle';
+        option.goal={id:object.id,x:object.x,y:object.y};
+        paths.set(option,path.slice(0,obstacleIndex));
+      }else{
+        option.strategy='relocate';
+        option.step={action:'relocate_obstacle',targetId:object.id,destination};
+        paths.set(option,path);
+      }
+      relocations.push(option);
     }
   }
   return chooseRoute(run,[...baseline.routes,...relocations],[...(baseline.alternatives??baseline.routes),...relocations]);

@@ -1,10 +1,10 @@
-import {roomIcon,drawRoomIcon} from './room-icons.js?v=icons-7';
-import {renderRobotMap,mapLegend} from './robot-map.js?v=icons-7';
-import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from './room-simulation.js?v=icons-7';
-import {fireCandidateAt,isRelocatableObstacle} from './room-world.js?v=icons-7';
-import {parseScenario,runDocument} from './room-artifacts.js?v=icons-7';
-import {taskSpecification} from './task-specification.js?v=icons-7';
-import {directionNames,doorToolKitId,formatActionCall} from './simulation-actions.js?v=icons-7';
+import {roomIcon,drawRoomIcon} from './room-icons.js?v=kit-8';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=kit-8';
+import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from './room-simulation.js?v=route-9';
+import {fireCandidateAt,isRelocatableObstacle} from './room-world.js?v=kit-8';
+import {parseScenario,runDocument} from './room-artifacts.js?v=kit-8';
+import {taskSpecification} from './task-specification.js?v=kit-8';
+import {directionNames,formatActionCall} from './simulation-actions.js?v=kit-8';
 
 const el=id=>document.getElementById(id),accessKey='prometheus.valerian.accessCode';
 const agentId=new URL(location.href).searchParams.get('mission');
@@ -61,7 +61,7 @@ function nextStep(step){
 }
 function routeDetails(event,open){
   const {selected,alternatives,reason,replan,carefulness}=event.decision;
-  const labels={return:'Return to entry',evidence:'Reach the observed target',explore:'Explore more of the room',tools:'Approach a lock with tools',relocate:'Relocate an obstacle'};
+  const labels={return:'Return to entry',evidence:'Reach the observed target',explore:'Explore more of the room',tools:'Approach a lock with tools',approach_obstacle:'Return to a mapped obstacle',relocate:'Relocate an obstacle'};
   const explanations={lowest_estimate:'Lowest time estimate.',near_tie:'Selected from routes within one estimated unit of the best.',
     retained_choice:'Kept the previous viable choice at this tile.',no_route:'No viable known route.'};
   const details=document.createElement('details'),summary=document.createElement('summary');
@@ -138,8 +138,7 @@ function render(){
   const phases={running:timer===null?'Paused':run?.returning?'Returning to entry':'Running',completed:'Completed',partial:'Partial results',blocked:'Blocked',failed:'Failed',not_found:'No finding',stopped:'Stopped',invalidated:'Mission changed'};
   el('player-phase').textContent=run?phases[run.phase]||run.phase:valid?'Ready':'Unavailable';
   el('start').disabled=!valid||active||starting;el('start').textContent=run&&!active?'Start again':'Start';el('pause').disabled=!active;el('pause').textContent=active&&timer===null?'Resume':'Pause';el('stop').disabled=!active;
-  const useTools=active&&run.specification.intent?.hardConstraints?.skipLockedDoors!==true;
-  el('pick-up-tools').disabled=!useTools||run.inventory.doorTools;
+  const useTools=active&&run.specification.simulationOptions.doors==='open_unlocked'&&run.specification.intent?.hardConstraints?.skipLockedDoors!==true;
   const toolDoor=el('tool-door'),selectedDoor=toolDoor.value;
   const nearbyDoors=useTools&&run.inventory.doorTools?run.observedObjects.filter(door=>door.type==='door'
     && door.locked&&!door.open&&Math.abs(door.x-world.robot.x)+Math.abs(door.y-world.robot.y)===1):[];
@@ -221,11 +220,6 @@ el('start').onclick=async()=>{
 };
 el('pause').onclick=()=>{if(run?.phase!=='running')return;if(timer===null)startTimer();else {stopTimer();el('player-status').textContent='Simulation paused.';}render();};
 el('stop').onclick=()=>{if(run?.phase!=='running')return;stopTimer();act(run,'stop',null,'operator_event');render();};
-el('pick-up-tools').onclick=()=>{
-  if(run?.phase!=='running'||run.inventory.doorTools)return;
-  try{el('player-status').textContent=act(run,'pick_up',doorToolKitId,'operator_event').reason;render();}
-  catch(error){fail(error.message);}
-};
 el('use-door-tools').onclick=()=>{
   if(run?.phase!=='running'||!el('tool-door').value)return;
   try{el('player-status').textContent=act(run,'use_door_tools',el('tool-door').value,'operator_event').reason;render();}

@@ -66,7 +66,7 @@ for(const aiSimulation of [false,true])test(`cached legacy assets cannot replace
   // An old, valid JS module can load without an error while leaving the new map blank.
   const stale=[];
   await page.route(url=>url.pathname.startsWith('/valerian/')&&/\.(js|css)$/.test(url.pathname)
-    &&[null,'pilot-5','map-6'].includes(url.searchParams.get('v')),route=>{
+    &&[null,'pilot-5','map-6','icons-7'].includes(url.searchParams.get('v')),route=>{
     stale.push(route.request().url());
     return route.abort();
   });

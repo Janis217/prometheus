@@ -660,3 +660,71 @@ test('both pilots leave a two-door entry without touring its four floor tiles',(
     assert.ok(run.events.filter(e=>e.action==='move').length<=(smoke?2:1));
   }
 });
+
+test('both pilots fetch the kit once at the original entry or use the kit they brought',()=>{
+  for(const pilot of [false,true])for(const startWithDoorTools of [false,true]){
+    const room=createRoom();room.smoke=true;place(room,'robot',1,0);
+    for(let x=0;x<6;x++)place(room,'wall',x,1);
+    place(room,'door',3,0,{locked:true,toolsCanOpen:true});
+    place(room,'door',4,0,{locked:true,toolsCanOpen:true});
+    place(room,'fire_picture',5,0);
+    const run=startSimulation(room,{...specification,simulationOptions:{
+      version:1,searchGoal:'first',doors:'open_unlocked',evidence:'photo',stepLimit:100,startWithDoorTools
+    }},{random:()=>0});
+    assert.equal(run.inventory.doorTools,startWithDoorTools);
+    for(let i=0;i<100&&run.phase==='running';i++){
+      if(pilot)applyPilotChoice(run,simulationPilotTurn(run).candidates[0]);
+      else stepSimulation(run);
+    }
+    const pickups=run.events.filter(e=>e.action==='pick_up');
+    assert.equal(pickups.length,startWithDoorTools?0:1);
+    if(!startWithDoorTools){
+      assert.deepEqual(pickups[0].result.position,{x:1,y:0});
+      assert.ok(run.events.slice(0,pickups[0].sequence-1).some(e=>e.pose.x===2));
+    }else assert.ok(!run.events.some(e=>e.response.code==='DOOR_LOCKED'));
+    assert.equal(run.events.filter(e=>e.action==='use_door_tools'&&e.success).length,2);
+    assert.equal(run.phase,'completed');
+    assert.deepEqual([run.room.robot.x,run.room.robot.y],[1,0]);
+  }
+});
+
+test('carrying tools does not override a prohibition on locked or closed doors',()=>{
+  for(const doors of ['open_unlocked','avoid_closed']){
+    const room=createRoom();place(room,'door',1,0,{locked:true,toolsCanOpen:true});place(room,'wall',0,1);
+    const run=startSimulation(room,{...specification,intent:{hardConstraints:{skipLockedDoors:doors==='open_unlocked'}},
+      simulationOptions:{version:1,searchGoal:'first',evidence:'photo',doors,stepLimit:20,startWithDoorTools:true}});
+    assert.equal(run.inventory.doorTools,true);
+    assert.equal(stepSimulation(run).response.code,'DOOR_POLICY');
+    assert.equal(run.room.objects[0].open,false);
+  }
+});
+
+test('TestRoom1 run 6 revisits the chair after exploring the other wing and returns with evidence',()=>{
+  const room=createRoom('l_shaped');
+  for(const [x,y] of [[2,1],[2,2],[0,2],[0,3],[2,3],[2,4],[2,5],[1,5],[5,0],[5,2],[5,3]])place(room,'wall',x,y);
+  for(const [x,y] of [[2,0],[5,1],[1,2],[0,5],[3,5]])place(room,'door',x,y,{open:x===0});
+  place(room,'fire_picture',6,3);place(room,'chair',4,1);
+  for(const [x,y] of [[2,6],[4,2],[1,1]])place(room,'table',x,y);
+  for(const pilot of [false,true]){
+    const run=startSimulation(room,{...specification,intent:{preferences:{speed:'balanced',thoroughness:'balanced',carefulness:'balanced'}}},{random:()=>0});
+    act(run,'observe',null,'simulation_start');
+    for(let i=0;i<80&&run.phase==='running';i++){
+      if(pilot)applyPilotChoice(run,simulationPilotTurn(run).candidates[0]);
+      else stepSimulation(run);
+    }
+    assert.equal(run.phase,'completed');
+    const moves=run.events.filter(e=>e.action==='relocate_obstacle');
+    assert.equal(moves.length,1);
+    const [move]=moves;
+    assert.deepEqual(move.result.from,{x:4,y:1});
+    assert.deepEqual(move.result.to,{x:4,y:0});
+    assert.equal(move.result.type,'chair');
+    assert.ok(move.perception.objects.some(o=>o.id===move.targetId));
+    assert.equal(Math.abs(move.pose.x-4)+Math.abs(move.pose.y-1),1);
+    assert.ok(run.events.some(e=>e.sequence<move.sequence&&e.pose.y===7));
+    assert.ok(run.events.slice(0,move.sequence-1).every(e=>!e.perceptionAfter.objects.some(o=>o.type==='fire_picture')));
+    assert.ok(run.events.some(e=>e.action==='open_door'&&e.targetId===room.objects[12].id&&e.success));
+    assert.deepEqual(run.photographed,[room.objects[16].id]);
+    assert.deepEqual([run.room.robot.x,run.room.robot.y],[0,0]);
+  }
+});

@@ -15,7 +15,12 @@ public final class SavedMissionDetails {
     public static final String KEY = "saved_mission";
     private static final String CHUNK = KEY + ".room.";
     public record Room(String id, int revision, String name, String configuration) {}
-    public record SimulationOptions(double version, String searchGoal, String evidence, String doors, double stepLimit) {}
+    public record SimulationOptions(double version, String searchGoal, String evidence, String doors, double stepLimit,
+            boolean startWithDoorTools) {
+        public SimulationOptions(double version, String searchGoal, String evidence, String doors, double stepLimit) {
+            this(version, searchGoal, evidence, doors, stepLimit, false);
+        }
+    }
     public record Preferences(String speed, String thoroughness, String carefulness) {}
     public record HardConstraints(Boolean avoidClosedDoors, Boolean skipLockedDoors) {}
     public record MissionIntent(Double version, String roomId, Double roomRevision, String objective, String target,
@@ -142,7 +147,8 @@ public final class SavedMissionDetails {
     }
     private static SimulationOptions readOptions(JsonObject value) {
         return validateOptions(new SimulationOptions(integer(value,"version"),string(value,"searchGoal"),
-                string(value,"evidence"),string(value,"doors"),integer(value,"stepLimit")));
+                string(value,"evidence"),string(value,"doors"),integer(value,"stepLimit"),
+                value.has("startWithDoorTools") && bool(value,"startWithDoorTools")));
     }
     public static void clear(Storage storage) {
         for (String key : storage.toMap().keySet()) if (key.equals(KEY) || key.startsWith(CHUNK)) storage.remove(key);

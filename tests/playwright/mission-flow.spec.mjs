@@ -186,7 +186,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await page.evaluate(()=>{window.originalOpen=window.open;window.open=()=>null;});
     await page.getByTestId('mission-run-external').click();
     await expect(page.getByTestId('mission-run-status')).toContainText('Allow a new tab');
-    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=icons-7`);
+    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=kit-8`);
     await page.evaluate(()=>{window.open=window.originalOpen;});
     const simulationPopup=page.waitForEvent('popup');await page.getByTestId('mission-run-external').click();const player=await simulationPopup;
     await expect(player.locator('#player-title')).toHaveText('Clean flow mission');
@@ -225,12 +225,9 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     const chairSource=player.locator('#scene [data-x="3"][data-y="5"]');
     const chairDestination=player.locator('#scene [data-x="4"][data-y="5"]');
     await expect(chairSource).toHaveAttribute('data-icon','chair');
-    await player.locator('#pick-up-tools').click();
-    await expect(chairDestination).toHaveAttribute('data-icon','chair');
-    await expect(player.locator('#timeline')).toContainText('Picked up door tools.');
-    await expect(player.locator('#pose')).toContainText('Door tools: carried');
-    await expect(player.locator('#pick-up-tools')).toBeDisabled();
+    await expect(player.locator('#pick-up-tools')).toHaveCount(0);
     await player.locator('#pause').click();await player.clock.runFor(950);await player.locator('#pause').click();
+    await expect(chairDestination).toHaveAttribute('data-icon','chair');
     await expect(originalPicture).toHaveAttribute('data-icon','fire_picture');
     await expect(alternatePicture).toBeEmpty();
     await expect(randomDoor).toHaveAttribute('title',/door, unlocked, open/);
@@ -247,7 +244,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     expect(report.specification.intent).toEqual(reviewed.savedMission.intent);
     expect(report.specification.simulationOptions).toEqual(reviewed.savedMission.simulationOptions);
     expect(report.specification.room.savedRoomRevision).toBe(reviewed.savedMission.room.revision);
-    expect(report.finalState.inventory).toEqual({doorTools:true});
+    expect(report.finalState.inventory).toEqual({doorTools:false});
     expect(report.initialRoom.obstacleMoves).toEqual(schedule);
     expect(report.events[1].worldChanges).toMatchObject([{objectId:chairId,action:2,to:{x:4,y:5},status:'applied'}]);
     expect(report.initialRoom.objects.filter(object=>object.type==='fire_picture')).toEqual([
@@ -268,7 +265,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await player.evaluate(()=>{Math.random=()=>0.99;});
     await player.locator('#start').click();
     await expect(player.locator('#pose')).toContainText('Door tools: at start');
-    await expect(player.locator('#pick-up-tools')).toBeEnabled();
+    await expect(player.locator('#pick-up-tools')).toHaveCount(0);
     await expect(chairSource).toHaveAttribute('data-icon','chair');
     await player.clock.runFor(450);
     await expect(chairDestination).toHaveAttribute('data-icon','chair');
@@ -384,7 +381,7 @@ for(const detour of [true,false]){
       await page.evaluate(()=>{Math.random=()=>0;});
       await expect(page.locator('#player-phase')).toHaveText('Ready');
       await page.locator('#start').click();
-      if(skip)await expect(page.locator('#pick-up-tools')).toBeDisabled();
+      await expect(page.locator('#pick-up-tools')).toHaveCount(0);
       await page.clock.runFor(35000);
       await expect(page.locator('#player-phase')).toHaveText(skip&&!detour?'Blocked':'Completed');
       const report=await saveRunEvidence(page,skip?'skip-locked':'tools-allowed');
@@ -484,7 +481,7 @@ for(const permitsTools of [true,false]){
     const review={
       mission:JSON.stringify({missionType:'fire_hotspot_inspection',objective:'Find printed fire indicator',environment:'indoor_flat',
         revision:1,missingInformation:[],approvalState:'awaiting_supervisor_approval'}),
-      savedMission:{name:'Door tools check',configuredRevision:1,room:{id:'00000000-0000-0000-0000-000000000001',
+      savedMission:{name:'Door tools check',configuredRevision:1,simulationOptions:{version:1,searchGoal:'first',doors:'open_unlocked',evidence:'photo',stepLimit:512,startWithDoorTools:true},room:{id:'00000000-0000-0000-0000-000000000001',
         name:'Door tools room',revision:1,configuration:JSON.stringify(scenarioDocument(room))}},
     };
     await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
@@ -492,8 +489,8 @@ for(const permitsTools of [true,false]){
     await page.goto('/valerian/simulation.html?mission=00000000-0000-0000-0000-000000000001');
     await expect(page.locator('#player-phase')).toHaveText('Ready');await page.clock.install();
     await page.locator('#start').click();await page.locator('#pause').click();
-    await expect(page.locator('#use-door-tools')).toBeHidden();
-    await page.locator('#pick-up-tools').click();
+    await expect(page.locator('#pick-up-tools')).toHaveCount(0);
+    await expect(page.locator('#pose')).toContainText('Door tools: carried');
     await expect(page.getByLabel('Nearby locked door').locator('option')).toHaveText('Door (1, 0)');
     const door=page.locator('#scene [data-x="1"][data-y="0"]');
     await expect(door).toHaveAttribute('title',/door, locked, closed, opens toward east/);

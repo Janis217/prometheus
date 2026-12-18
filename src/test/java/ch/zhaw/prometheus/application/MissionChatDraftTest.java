@@ -2,11 +2,30 @@ package ch.zhaw.prometheus.application;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import ch.zhaw.prometheus.model.disaster.SavedMissionDetails;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class MissionChatDraftTest {
+    @Test void doorToolChoiceSurvivesReviewAndDoesNotOverrideExplicitRestrictions() {
+        var room = new SavedMissionDetails.Room("room", 1, "Training", "{}");
+        var options = new SavedMissionDetails.SimulationOptions(1, "first", "photo", "open_unlocked", 512, true);
+        var selection = new SavedMissionDetails.Input("Training", room, options);
+        var draft = new LinkedHashMap<>(Map.of("target", "printed_fire_indicator"));
+        MissionChatService.normalizeDraft(draft);
+        var review = MissionChatFeedback.evaluate(draft, selection).review();
+        assertEquals(true, review.simulationOptions().startWithDoorTools());
+        assertFalse(review.intent().hardConstraints().skipLockedDoors());
+        draft.put("startWithDoorTools", "false");
+        draft.put("skipLockedDoors", "true");
+        review = MissionChatFeedback.evaluate(draft, selection).review();
+        assertFalse(review.simulationOptions().startWithDoorTools());
+        assertEquals(true, review.intent().hardConstraints().skipLockedDoors());
+        draft.put("startWithDoorTools", "ambiguous");
+        assertEquals("clarify", MissionChatFeedback.evaluate(draft, selection).status());
+    }
+
     @Test void repairsTheObservedDraftWithoutTurningAPathPreferenceIntoABan() {
         var draft = new LinkedHashMap<>(Map.of("target", "printed_fire_indicator", "doors", "avoid_locked"));
         MissionChatService.normalizeDraft(draft);

@@ -1,10 +1,10 @@
-import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=icons-7';
-import {renderRobotMap,mapLegend} from './robot-map.js?v=icons-7';
-import {createRoom,inside,wallSlot,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=icons-7';
-import {directionNames,fireCandidateAt,obstacleMoves,randomObstacleOutcomes,requiresWallSlot} from './room-world.js?v=icons-7';
-import {taskSpecification} from './task-specification.js?v=icons-7';
-import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=icons-7';
-import {doorToolKitId,formatActionEvent} from './simulation-actions.js?v=icons-7';
+import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=kit-8';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=kit-8';
+import {createRoom,inside,wallSlot,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=route-9';
+import {directionNames,fireCandidateAt,obstacleMoves,randomObstacleOutcomes,requiresWallSlot} from './room-world.js?v=kit-8';
+import {taskSpecification} from './task-specification.js?v=kit-8';
+import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=kit-8';
+import {formatActionEvent} from './simulation-actions.js?v=kit-8';
 
 const names={robot:'Robot start',door:'Door',window:'Window',fire_picture:'Fire picture',picture:'Non-fire picture',chair:'Chair',table:'Table',bin:'Bin',cabinet:'Cabinet',wall:'Interior wall',random_obstacle:'Random obstacle tile',erase:'Remove object'};
 export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMission=()=>null,configureTask=null,builderOnly=false}={}) {
@@ -56,7 +56,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       <button type="button" class="btn btn-outline-ink btn-sm" data-room="report">Export run report</button>
     </div>
     <p class="small">${builderOnly?'Save named rooms using the controls above. Import and export transfer a layout between browsers or server addresses.':'Saved rooms belong to the connected mission instance in this browser. Room files contain the layout only; your current task remains unchanged. Export a run report before returning to the builder to keep its timeline.'}</p>
-    <link rel="stylesheet" href="${new URL('./robot-map.css?v=icons-7',import.meta.url)}">
+    <link rel="stylesheet" href="${new URL('./robot-map.css?v=kit-8',import.meta.url)}">
     <div class="robot-map-key" data-room="door-key">${doorLegend}</div>
     <div data-room="maps" class="my-2">
       <div><h3 data-room="overview-title" hidden>Operator overview</h3>
@@ -76,9 +76,8 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     <button type="button" class="btn btn-outline-ink btn-sm mb-2" data-room="configure">Create or review task</button>
     <label class="d-block">Perceived target<select class="form-select" data-room="target"></select></label>
     <label>Door opening method<select class="form-select" data-room="door-method"><option value="">Automatic</option><option value="push">Push</option><option value="pull">Pull</option></select></label>
-    <div class="d-flex flex-wrap gap-2 my-2">${['observe','move','turn_left','turn','open_door','use_door_tools','take_photo','fetch','pick_up','report_findings','stop'].map(action=>`<button type="button" class="btn btn-outline-ink btn-sm" data-room-action="${action}">${action==='turn'?'Turn right':action==='turn_left'?'Turn left':action}</button>`).join('')}</div>
-    <button type="button" class="btn btn-outline-ink btn-sm" data-room="pick-up-tools">Pick up door tools</button>
-    <p class="small">Starting runs the saved search and evidence instructions automatically. Pause to use the manual controls, including tool pickup on the starting tile. Furniture manipulation remains a placeholder.</p>
+    <div class="d-flex flex-wrap gap-2 my-2">${['observe','move','turn_left','turn','open_door','use_door_tools','take_photo','fetch','report_findings','stop'].map(action=>`<button type="button" class="btn btn-outline-ink btn-sm" data-room-action="${action}">${action==='turn'?'Turn right':action==='turn_left'?'Turn left':action}</button>`).join('')}</div>
+    <p class="small">Starting runs the saved search and evidence instructions automatically. The robot fetches door tools from the entry if needed. Pause to use manual controls.</p>
     <details><summary>Bound simulation task JSON</summary><pre data-room="specification" style="white-space:pre-wrap;max-height:18rem;overflow:auto"></pre></details>
     <ol data-room="timeline" style="max-height:18rem;overflow:auto" aria-label="Simulation text timeline"></ol>
     </section><p role="status" data-room="status"></p>`;
@@ -254,7 +253,6 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     el('target').value=selected;
     root.querySelectorAll('[data-room-action]').forEach(button=>{button.disabled=!active()||(timer!==null&&button.dataset.roomAction!=='stop');});
     el('door-method').disabled=!active()||timer!==null;
-    el('pick-up-tools').disabled=!active()||timer!==null||run.inventory.doorTools;
     for(const name of ['shape','tool','door-state','door-swing','door-tools','smoke','heading','generate','import'])el(name).disabled=!!run||importing;
     for(const name of ['obstacle-object','obstacle-action','obstacle-x','obstacle-y','obstacle-add'])el(name).disabled=!!run||importing;
     const hasScope=!!getScope().agentId;
@@ -338,9 +336,6 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     else {startTimer();message('Autonomous execution resumed.');}
   });
   el('step').onclick=()=>attempt(()=>{if(ensureRevision())stepSimulation(run);});
-  el('pick-up-tools').onclick=()=>attempt(()=>{
-    if(ensureRevision())act(run,'pick_up',doorToolKitId,'operator_event');
-  });
   root.querySelectorAll('[data-room-action]').forEach(button=>{button.onclick=()=>attempt(()=>{if(ensureRevision()){
     const method=el('door-method').value||undefined;
     const action=button.dataset.roomAction;

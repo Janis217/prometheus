@@ -21,11 +21,13 @@ record MissionChatFeedback(String status, String message, List<IntentIssue> issu
         var intent = new MissionIntent(1d, room.id(), (double) room.revision(), value(draft, "objective"),
                 value(draft, "target"), new Preferences(draft.getOrDefault("speed", "high"),
                         draft.getOrDefault("thoroughness", "balanced"), draft.getOrDefault("carefulness", "balanced")),
-                new HardConstraints(avoid, bool(draft.getOrDefault("skipLockedDoors", "true"))));
+                new HardConstraints(avoid, bool(draft.getOrDefault("skipLockedDoors", "false"))));
         String doorDefault = avoid == null ? defaults.doors() : avoid ? "avoid_closed" : "open_unlocked";
+        var carry = bool(draft.getOrDefault("startWithDoorTools", Boolean.toString(defaults.startWithDoorTools())));
+        if (carry == null) return clarify(new IntentIssue("startWithDoorTools", "ambiguous"));
         var options = new SimulationOptions(1, draft.getOrDefault("searchGoal", defaults.searchGoal()),
                 draft.getOrDefault("evidence", defaults.evidence()), draft.getOrDefault("doors", doorDefault),
-                stepLimit(draft.get("stepLimit"), defaults.stepLimit()));
+                stepLimit(draft.get("stepLimit"), defaults.stepLimit()), carry);
 
         List<IntentIssue> issues = List.of();
         try {
@@ -88,6 +90,7 @@ record MissionChatFeedback(String status, String message, List<IntentIssue> issu
                     "Should the robot avoid all closed doors or try opening unlocked doors?";
             case "skipLockedDoors", "hardConstraints.skipLockedDoors" ->
                     "Should the robot skip locked doors if it encounters them?";
+            case "startWithDoorTools" -> "Should the robot carry door tools from the start or fetch them if needed?";
             case "speed", "preferences.speed" -> "Should the robot use low, balanced, or high speed?";
             case "thoroughness", "preferences.thoroughness" -> "Should search thoroughness be low, balanced, or high?";
             case "carefulness", "preferences.carefulness" -> "Should carefulness near obstacles be low, balanced, or high?";

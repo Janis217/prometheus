@@ -150,7 +150,7 @@ public class MissionReviewService {
             if (selected != null && existing != null && input.savedMission().simulationOptions() == null) {
                 var prior = existing.simulationOptions();
                 var options = selected.intent() == null ? prior : new SavedMissionDetails.SimulationOptions(
-                        prior.version(), prior.searchGoal(), prior.evidence(), selected.simulationOptions().doors(), prior.stepLimit());
+                        prior.version(), prior.searchGoal(), prior.evidence(), selected.simulationOptions().doors(), prior.stepLimit(), prior.startWithDoorTools());
                 details = new SavedMissionDetails.Input(selected.name(), selected.room(), options, selected.intent());
             }
             if (details != null && details.intent() == null && existing != null && existing.intent() != null

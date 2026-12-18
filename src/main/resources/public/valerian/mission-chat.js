@@ -1,8 +1,8 @@
-import { mountMissionRoomPicker } from './mission-rooms.js?v=icons-7';
+import { mountMissionRoomPicker } from './mission-rooms.js?v=kit-8';
 
 const draftLabels={objective:'Objective',target:'Target',searchGoal:'Search goal',evidence:'Evidence',doors:'Door policy',
   speed:'Speed',thoroughness:'Thoroughness',carefulness:'Carefulness',avoidClosedDoors:'Avoid closed doors',
-  skipLockedDoors:'Skip locked doors',stepLimit:'Step limit',finish:'After search'};
+  skipLockedDoors:'Skip locked doors',startWithDoorTools:'Door tools',stepLimit:'Step limit',finish:'After search'};
 
 function renderDetails(list,values){
   list.replaceChildren();
@@ -55,7 +55,8 @@ export function mountMissionChat(root,{getSavedMission,submit,save}){
     const review=form.querySelector('[data-testid="mission-chat-review"]');
     let sending=false,draft={},roomKey,reviewed;
     const picker=mountMissionRoomPicker(form.querySelector('[data-room-picker]'),saved,{
-      compact:true,defaultName:'Room inspection',onChange:({room})=>{
+      compact:true,defaultName:'Room inspection',onChange:({room,simulationOptions,changedOption})=>{
+        if(changedOption==='startWithDoorTools')draft.startWithDoorTools=String(simulationOptions.startWithDoorTools);
         if(!review.hidden){
           reviewed=null;
           review.hidden=true;
@@ -98,6 +99,7 @@ export function mountMissionChat(root,{getSavedMission,submit,save}){
         if(!result?.draft||!result.feedback?.message)throw new Error('Could not read the draft. Try again.');
         const feedback=result.feedback;
         draft=result.draft;
+        if(['true','false'].includes(draft.startWithDoorTools))picker.setDoorTools(draft.startWithDoorTools==='true');
         roomKey=selectedKey;
         const item=document.createElement('li');
         item.className='border rounded p-2 mb-2';
@@ -114,9 +116,12 @@ export function mountMissionChat(root,{getSavedMission,submit,save}){
         review.hidden=!ready;
         if(ready){
           const {intent,simulationOptions:options}=ready;
+          picker.setDoorTools(options.startWithDoorTools===true);
           review.querySelector('[data-review-room]').textContent=`${ready.name} · ${ready.room.name}, revision ${ready.room.revision}`;
           renderDetails(review.querySelector('dl'),{objective:intent.objective,target:'Printed fire indicator',finish:'Return to the entry point with evidence before reporting',
             ...intent.preferences,...intent.hardConstraints,...options,
+            startWithDoorTools:options.startWithDoorTools?'Carry from start':
+              intent.hardConstraints.skipLockedDoors||intent.hardConstraints.avoidClosedDoors?'Leave at entry (door policy)':'Fetch from entry if needed',
             searchGoal:options.searchGoal==='first'?'First indicator':'All reachable indicators',
             evidence:options.evidence==='photo'?'Simulated photo':'Observation only',
             doors:options.doors==='avoid_closed'?'Avoid closed doors':'Try opening unlocked doors'});

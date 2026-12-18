@@ -1,8 +1,8 @@
-import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=icons-7';
-import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=icons-7';
-import {parseScenario,scenarioDocument} from './room-artifacts.js?v=icons-7';
-import {inside,simulationOptions} from './room-simulation.js?v=icons-7';
-import {fireCandidateAt} from './room-world.js?v=icons-7';
+import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=kit-8';
+import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=kit-8';
+import {parseScenario,scenarioDocument} from './room-artifacts.js?v=kit-8';
+import {inside,simulationOptions} from './room-simulation.js?v=route-9';
+import {fireCandidateAt} from './room-world.js?v=kit-8';
 
 export function savedRoomSelection(storage,id,revision){
   const saved=loadLibraryRoom(storage,id,revision);
@@ -56,7 +56,8 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
     <fieldset data-testid="mission-simulation-controls"><legend class="h6">Simulation instructions</legend>
       <label class="form-label d-block">Search goal<select class="form-select" data-option="searchGoal"><option value="first">First fire picture</option><option value="all">All reachable fire pictures</option></select></label>
       <label class="form-label d-block">Evidence<select class="form-select" data-option="evidence"><option value="photo">Simulated photo</option><option value="observation">Observation only</option></select></label>
-      <label class="form-label d-block">Doors<select class="form-select" data-option="doors"><option value="open_unlocked">Try opening doors; locked doors remain blocked</option><option value="avoid_closed">Avoid closed doors</option></select></label>
+      <label class="form-label d-block">Doors<select class="form-select" data-option="doors"><option value="open_unlocked">Try opening doors</option><option value="avoid_closed">Avoid closed doors</option></select></label>
+      <label class="form-label d-block">Door tools<select class="form-select" data-option="startWithDoorTools"><option value="false">Fetch from entry if needed</option><option value="true">Carry from start</option></select></label>
       <label class="form-label d-block">Autonomous step limit (1–512)<input class="form-control" type="number" min="1" max="512" step="1" required data-option="stepLimit"></label>
       <p class="small">After collecting evidence the robot returns to its starting tile. The step limit includes the return trip. Speed defaults to high unless the mission sets another speed. Each autonomous action uses one step. The limit stops the run and reports partial results. Smoke, objects and starting pose come from the saved room. Mission priority, location and free-text boundaries/conditions describe the mission; they do not change routes or speed. Safety and supported-task checks still apply.</p>
     </fieldset><p class="small" role="status" data-testid="mission-room-picker-status"></p>`;
@@ -72,11 +73,15 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
   let selected=draft?.room??null;name.value=draft?.name??'';
   const options=draft?.simulationOptions??simulationOptions();
   for(const control of root.querySelectorAll('[data-option]')){
-    control.value=options[control.dataset.option];control.oninput=changed;
+    control.value=options[control.dataset.option]??false;
+    control.oninput=changed;
   }
-  function rawOptions(){return {version:1,...Object.fromEntries([...root.querySelectorAll('[data-option]')].map(control=>[control.dataset.option,control.dataset.option==='stepLimit'?Number(control.value):control.value]))};}
+  function rawOptions(){
+    const values=Object.fromEntries([...root.querySelectorAll('[data-option]')].map(control=>[control.dataset.option,control.value]));
+    return {version:1,...values,stepLimit:Number(values.stepLimit),startWithDoorTools:values.startWithDoorTools==='true'};
+  }
   const key=room=>`${room.id}:${room.revision}`;
-  function changed(){onChange({name:name.value,room:selected,simulationOptions:rawOptions()});}
+  function changed(event){onChange({name:name.value,room:selected,simulationOptions:rawOptions(),changedOption:event?.target.dataset.option});}
   function refresh(){
     select.replaceChildren(new Option('Choose a saved room',''));
     if(selected)select.add(new Option(`${selected.name} · revision ${selected.revision} (selected snapshot)`,key(selected)));
@@ -105,7 +110,9 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
     }catch(error){status.textContent=error.message;select.value=selected?key(selected):'';}
   };
   find('mission-rooms-refresh').onclick=refresh;refresh();
-  return {read(){
+  return {setDoorTools(carry){
+    root.querySelector('[data-option="startWithDoorTools"]').value=String(carry);
+  },read(){
     if(!compact&&!selected&&!name.value.trim()&&!draft?.room)return null;
     return validateMissionDetails({name:name.value,room:selected,simulationOptions:rawOptions()});
   }};

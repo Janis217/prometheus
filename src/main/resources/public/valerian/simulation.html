@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Simulation · Valerian</title><link rel="stylesheet" href="mission-flow.css?v=icons-7"><link rel="stylesheet" href="robot-map.css?v=icons-7">
+  <title>Simulation · Valerian</title><link rel="stylesheet" href="mission-flow.css?v=kit-8"><link rel="stylesheet" href="robot-map.css?v=kit-8">
 </head>
 <body>
   <header class="app-header"><a class="brand" href="./"><span class="brand-mark"></span>Valerian</a><span class="header-label">Simulation</span></header>
@@ -18,7 +18,7 @@
           </div>
           <div id="map-legend"></div>
           <p id="pose" class="scene-caption"></p>
-          <div class="actions"><button class="primary" id="start" type="button">Start</button><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop</button><button id="pick-up-tools" type="button" disabled>Pick up door tools</button></div>
+          <div class="actions"><button class="primary" id="start" type="button">Start</button><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop</button></div>
           <div id="tool-controls" class="actions" hidden><label>Nearby locked door <select id="tool-door"></select></label><button id="use-door-tools" type="button">Use door tools</button></div>
           <div id="relocation-controls" class="actions" hidden>
             <label>Nearby obstacle <select id="relocation-object"></select></label>
@@ -33,7 +33,7 @@
     <noscript><p>Enable JavaScript for this site to open the simulation.</p></noscript>
   </main>
   <script type="module">
-    import('./simulation-player.js?v=icons-7').catch(() => {
+    import('./simulation-player.js?v=route-9').catch(() => {
       document.getElementById('player-status').textContent =
         'The simulation scripts could not load. Reload this tab to retry.';
       const reload = document.getElementById('reload-mission');

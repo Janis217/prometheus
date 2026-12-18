@@ -15,6 +15,13 @@ final class LocalMissionChat {
     private static final Pattern RETURN = Pattern.compile(
             "(?:please )?(?:then )?(?:return|go back|come back|walk back) to (?:the |your |its )?"
             + "(?:start(?:ing)?(?: point| position| location| tile)?|entry(?: point)?|entrance)(?: afterwards?)?");
+    private static final Pattern CARRY_TOOLS = Pattern.compile(
+            "(?:please )?(?:(?:the )?robot (?:should |shall |must )?)?"
+            + "(?:carry|bring|take|start with|have) (?:the |your |its )?(?:door )?tools"
+            + "(?: with (?:you|him|it))?(?: from the start| at the start| from the beginning)?");
+    private static final Pattern FETCH_TOOLS = Pattern.compile(
+            "(?:please )?(?:(?:fetch|pick up|get) (?:the )?(?:door )?tools (?:only )?(?:if|when) needed"
+            + "|leave (?:the )?(?:door )?tools at (?:the )?(?:start|entry)|start without (?:door )?tools)");
     private static final Pattern PREFERENCE = Pattern.compile(
             "(?:use )?(low|balanced|high) (speed|thoroughness|carefulness)");
     private static final Pattern COVERAGE = Pattern.compile(
@@ -35,6 +42,13 @@ final class LocalMissionChat {
             if (RETURN.matcher(clause).matches()) continue;
             var parts = clause.split(",? (?:and |then )(?=(?:then )?(?:return|go back|come back|walk back) to )", 2);
             if (parts.length == 2 && RETURN.matcher(parts[1]).matches()) clause = parts[0];
+            var tools = clause.split(",? (?:and |then )(?=(?:carry|bring|take|start|have|fetch|pick up|get|leave) )", 2);
+            String instruction = tools[tools.length - 1];
+            if (CARRY_TOOLS.matcher(instruction).matches() || FETCH_TOOLS.matcher(instruction).matches()) {
+                result.addProperty("startWithDoorTools", Boolean.toString(CARRY_TOOLS.matcher(instruction).matches()));
+                if (tools.length == 1) continue;
+                clause = tools[0];
+            }
             var preference = PREFERENCE.matcher(clause);
             if (SEARCH.matcher(clause).matches()) {
                 result.addProperty("objective", "Find printed fire indicator");
@@ -56,7 +70,7 @@ final class LocalMissionChat {
                     if (!draft.containsKey("avoidClosedDoors") && !result.has("avoidClosedDoors"))
                         result.addProperty("avoidClosedDoors", "false");
                     if (!draft.containsKey("skipLockedDoors") && !result.has("skipLockedDoors"))
-                        result.addProperty("skipLockedDoors", "true");
+                        result.addProperty("skipLockedDoors", "false");
                 }
                 case "avoid closed doors", "avoid all closed doors" -> result.addProperty("avoidClosedDoors", "true");
                 case "try opening unlocked doors", "open unlocked doors" -> result.addProperty("avoidClosedDoors", "false");
