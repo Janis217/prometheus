@@ -1,6 +1,7 @@
 // A review/export projection of the backend mission. It grants no execution authority.
-import {parseScenario} from './room-artifacts.js?v=kit-8';
-import {simulationOptions} from './room-simulation.js?v=route-9';
+import {parseScenario} from './room-artifacts.js?v=nearby-17';
+import {simulationOptions} from './room-simulation.js?v=nearby-17';
+import {searchTargets,targetNames,nearbyDescription} from './simulation-actions.js?v=nearby-17';
 const printedObjective='Find printed fire indicator';
 const preferenceFields=['speed','thoroughness','carefulness'];
 const constraintFields=['avoidClosedDoors','skipLockedDoors'];
@@ -16,14 +17,28 @@ export function validateMissionIntent(intent,{savedRoom,options,mission}={}){
   check('roomId',intent.roomId,intent.roomId===savedRoom.id,'room_mismatch');
   check('roomRevision',intent.roomRevision,intent.roomRevision===savedRoom.revision,'room_mismatch');
   check('objective',intent.objective,intent.objective===printedObjective);
-  check('target',intent.target,intent.target==='printed_fire_indicator');
+  check('target',intent.target,typeof intent.target==='string'&&Object.hasOwn(searchTargets,intent.target));
+  if(intent.additionalTargets!=null){
+    const extra=intent.additionalTargets;
+    if(!Array.isArray(extra)||extra.some(t=>typeof t!=='string'||!Object.hasOwn(searchTargets,t))
+      ||new Set([intent.target,...extra]).size!==extra.length+1)issues.push({field:'target',code:'unsupported'});
+  }
+  if(intent.nearbyRadius!=null||intent.nearbyTypes!=null){
+    const radius=intent.nearbyRadius,types=intent.nearbyTypes;
+    check('nearbyRadius',radius,Number.isInteger(radius)&&radius>=1&&radius<=16,'invalid');
+    if(types!=null&&(!Array.isArray(types)||new Set(types).size!==types.length
+      ||types.some(type=>typeof type!=='string'||(type!=='wall'&&!Object.hasOwn(searchTargets,type)))))
+      issues.push({field:'nearbyTypes',code:'unsupported'});
+  }
+  if(intent.instructions!=null)check('instructions',intent.instructions,typeof intent.instructions==='string'&&intent.instructions.length<=400);
   if(intent.preferences==null)issues.push({field:'preferences',code:'missing'});
   else for(const field of preferenceFields){
     const value=intent.preferences[field];
     check(`preferences.${field}`,value,['low','balanced','high'].includes(value));
   }
   if(intent.hardConstraints==null)issues.push({field:'hardConstraints',code:'missing'});
-  else for(const field of constraintFields){
+  else for(const field of [...constraintFields,'stopOnSmoke']){
+    if(field==='stopOnSmoke'&&!Object.hasOwn(intent.hardConstraints,field))continue;
     const value=intent.hardConstraints[field];
     check(`hardConstraints.${field}`,value,typeof value==='boolean');
     if(field==='avoidClosedDoors'&&typeof value==='boolean'&&options&&value!==(options.doors==='avoid_closed'))
@@ -43,16 +58,17 @@ export function taskSpecification(mission,{savedRoom=null,options=null,intent=nu
   const intentIssues=validateMissionIntent(intent,{savedRoom,options,mission});
   const effectiveOptions=simulationOptions(options);
   if(!options&&!intentIssues.length&&intent?.hardConstraints.avoidClosedDoors)effectiveOptions.doors='avoid_closed';
+  const objectSearch=supported&&!intentIssues.length&&intent&&(intent.target!=='printed_fire_indicator'||intent.additionalTargets?.length);
   const simulationOnly=mission.simulationOnly===true;
   const missingInformation=simulationOnly?(intent&&savedRoom?[]:['structured mission intent']):[...(mission.missingInformation||[])];
   return {
     schemaVersion: 1,
-    task: supported ? 'inspect_room_for_printed_fire_indicator' : 'unsupported_task',
+    task: objectSearch?'inspect_room_for_objects':supported ? 'inspect_room_for_printed_fire_indicator' : 'unsupported_task',
     missionRevision: mission.revision,
     ...(simulationOnly?{simulationOnly:true}:{}),
     simulationOptions:effectiveOptions,
     ...(intent==null?{}:{intent:intentIssues.length?null:structuredClone(intent),intentIssues}),
-    objective: mission.objective,
+    objective: objectSearch?`Find ${targetNames(intent)}`:mission.objective,
     room: {location: mission.location, boundary: mission.searchBoundary,
       configuration:savedRoom?parseScenario(savedRoom.configuration):null,binding:savedRoom?'saved_definition':'not_bound',
       ...(savedRoom?{savedRoomId:savedRoom.id,savedRoomRevision:savedRoom.revision,savedRoomName:savedRoom.name}:{})},
@@ -61,7 +77,7 @@ export function taskSpecification(mission,{savedRoom=null,options=null,intent=nu
     clarification: simulationOnly?'Review the saved room and simulation settings.':mission.question,
     missingInformation,
     requiredSensing: supported
-      ? ['visual_indicator_detection', 'obstacle_detection', 'door_state_observation', 'visibility_observation']
+      ? [objectSearch?'visual_object_detection':'visual_indicator_detection', 'obstacle_detection', 'door_state_observation', 'visibility_observation']
       : [...(mission.requiredPerception || [])],
     requiredBehaviour: supported ? ['move', 'turn', ...(effectiveOptions.doors==='open_unlocked'?['open_door']:[]),effectiveOptions.evidence==='photo'?'take_photo':'record_observation', 'report_findings']
       : [...(mission.requiredBehavior || [])],
@@ -74,9 +90,14 @@ export function taskSpecification(mission,{savedRoom=null,options=null,intent=nu
 export function taskSpecificationText(specification) {
   if (!specification) return 'Create or load a task to review its capabilities.';
   if (specification.task === 'unsupported_task')
-    return 'The room simulator supports one task: find a printed fire indicator on flat indoor terrain. Clarify the task using that objective before room simulation.';
+    return 'The room simulator supports one task family. Choose a visual search on flat indoor terrain in Mission chat.';
   return [
-    'Task: inspect a room for printed fire indicators and report the requested evidence.',
+    specification.intent?.target&&(specification.intent.target!=='printed_fire_indicator'||specification.intent.additionalTargets?.length)
+      ?`Task: look for ${targetNames(specification.intent)} and report the requested evidence.`
+      :'Task: inspect a room for printed fire indicators and report the requested evidence.',
+    ...(specification.intent?.nearbyRadius?[nearbyDescription(specification.intent)]:[]),
+    ...(specification.intent?.instructions?[`Operator instructions: ${specification.intent.instructions}`]:[]),
+    ...(specification.intent?.hardConstraints.stopOnSmoke?['Stop in place if smoke appears. Keep any evidence already collected.']:[]),
     `Instructions: ${specification.simulationOptions.searchGoal==='first'?'first finding':'all reachable findings'}; ${specification.simulationOptions.evidence==='photo'?'simulated photos':'observations only'}; ${specification.simulationOptions.doors==='open_unlocked'?'try opening doors':'avoid closed doors'}; maximum ${specification.simulationOptions.stepLimit} autonomous steps.`,
     specification.simulationOptions.startWithDoorTools?'Door tools carried from the start.':
       specification.intent?.hardConstraints.skipLockedDoors||specification.simulationOptions.doors==='avoid_closed'

@@ -28,6 +28,15 @@ public final class DisasterMissionFixture {
             if (message.equals("Avoid all closed doors.") && context.has("previousQuestion")
                     && context.get("previousQuestion").getAsString().contains("avoid all closed doors"))
                 return JsonParser.parseString("{\"doors\":\"avoid_closed\"}");
+            if (message.equals("Photograph every window and first aid kit. Check for fire signs within two tiles.")) return JsonParser.parseString("""
+                    {"changes":{"target":["window","first_aid_kit"],"searchGoal":"all","evidence":"photo","nearbyRadius":"2","nearbyTypes":["printed_fire_indicator"]},
+                     "clear":[],"conflicts":[],"question":null,"suggestions":[],"reply":"Photograph every window and first aid kit."}
+                    """);
+            if (message.equals("Find all fire pictures. Report what's around each one and check for windows within 2 tiles. Return to the start."))
+                return JsonParser.parseString("""
+                    {"changes":{"target":["printed_fire_indicator"],"searchGoal":"all"},"clear":[],"conflicts":[],
+                     "unsupported":"report surroundings","question":"Should I take photos instead?","suggestions":[]}
+                    """);
             if (message.equals("Bad extraction fixture")) return new JsonArray();
             throw new IllegalArgumentException("Unscripted mission chat turn");
         }

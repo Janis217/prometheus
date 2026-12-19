@@ -1,0 +1,21 @@
+#thinking-panel { margin-top:24px; overflow-wrap:anywhere }
+.thinking main { max-width:860px; margin:auto; padding:24px 20px }
+.thinking header { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px }
+.thinking h1, .thinking h2 { font-size:1.4rem; margin:0 0 4px }
+.thinking header p { margin:0 }
+#thinking-status { font-size:.9rem; color:var(--muted); margin:14px 0 }
+#thinking-now { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:22px }
+#thinking-log { list-style:none; margin:0; padding:0 }
+#thinking-log > li { padding:14px 0; border-top:1px solid var(--line) }
+.thought { font-size:.92rem; line-height:1.55; overflow-wrap:anywhere }
+.thought p { margin:4px 0 }
+.thought .thought-step { font-size:.8rem; color:var(--muted); margin:0 }
+.thought .thought-next { font-weight:650 }
+.thought ul { margin:6px 0; padding-left:20px }
+.thought li.chosen { font-weight:650 }
+.thought blockquote { margin:8px 0; padding:8px 12px; background:#f1f6f2; border-radius:8px }
+.thought details { margin-top:8px }
+.thought .thought-map { max-width:19rem; margin-top:10px }
+#thinking-now .thought { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,17rem); gap:20px; align-items:start }
+@media(max-width:640px){#thinking-now .thought { grid-template-columns:minmax(0,1fr) }}
+@media print{#save-thinking,#thinking-now { display:none }}

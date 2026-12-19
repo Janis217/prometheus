@@ -22,9 +22,27 @@ public final class SavedMissionDetails {
         }
     }
     public record Preferences(String speed, String thoroughness, String carefulness) {}
-    public record HardConstraints(Boolean avoidClosedDoors, Boolean skipLockedDoors) {}
+    public record HardConstraints(Boolean avoidClosedDoors, Boolean skipLockedDoors, boolean stopOnSmoke) {
+        public HardConstraints(Boolean avoidClosedDoors, Boolean skipLockedDoors) {
+            this(avoidClosedDoors, skipLockedDoors, false);
+        }
+    }
     public record MissionIntent(Double version, String roomId, Double roomRevision, String objective, String target,
-            Preferences preferences, HardConstraints hardConstraints) {}
+            Preferences preferences, HardConstraints hardConstraints, String instructions, List<String> additionalTargets,
+            Integer nearbyRadius, List<String> nearbyTypes) {
+        public MissionIntent(Double version, String roomId, Double roomRevision, String objective, String target,
+                Preferences preferences, HardConstraints hardConstraints, String instructions, List<String> additionalTargets) {
+            this(version, roomId, roomRevision, objective, target, preferences, hardConstraints, instructions, additionalTargets, null, null);
+        }
+        public MissionIntent(Double version, String roomId, Double roomRevision, String objective, String target,
+                Preferences preferences, HardConstraints hardConstraints, String instructions) {
+            this(version, roomId, roomRevision, objective, target, preferences, hardConstraints, instructions, null);
+        }
+        public MissionIntent(Double version, String roomId, Double roomRevision, String objective, String target,
+                Preferences preferences, HardConstraints hardConstraints) {
+            this(version, roomId, roomRevision, objective, target, preferences, hardConstraints, null);
+        }
+    }
     public record IntentIssue(String field, String code) {}
     public static final class InvalidIntent extends IllegalArgumentException {
         private final List<IntentIssue> issues;
@@ -40,6 +58,12 @@ public final class SavedMissionDetails {
     }
     public record Saved(String name, Room room, int configuredRevision, SimulationOptions simulationOptions, MissionIntent intent) {}
     private static final Set<String> LEVELS = Set.of("low", "balanced", "high");
+    /** Everything the simulated camera can recognise. Keep in step with searchTargets in simulation-actions.js. */
+    public static final Set<String> TARGETS = Set.of("printed_fire_indicator", "picture", "chair", "table", "bin", "cabinet", "door", "window",
+            "extinguisher", "first_aid_kit", "exit_sign", "alarm", "debris");
+    private static final Set<String> VARIABLE_TYPES = Set.of("fire_picture", "picture", "extinguisher", "first_aid_kit", "alarm", "exit_sign", "debris");
+    private static final List<String> SIDES = List.of("north", "east", "south", "west");
+    public static final int MAX_INSTRUCTIONS = 400;
     private static final String PRINTED_OBJECTIVE = "Find printed fire indicator";
     private static void check(List<IntentIssue> issues, String field, Object value, boolean allowed, String invalidCode) {
         if (value == null || value instanceof String text && text.isBlank()) issues.add(new IntentIssue(field, "missing"));
@@ -52,7 +76,31 @@ public final class SavedMissionDetails {
         check(issues, "roomId", intent.roomId(), room != null && room.id().equals(intent.roomId()), "room_mismatch");
         check(issues, "roomRevision", intent.roomRevision(), room != null && Double.valueOf(room.revision()).equals(intent.roomRevision()), "room_mismatch");
         check(issues, "objective", intent.objective(), PRINTED_OBJECTIVE.equals(intent.objective()), "unsupported");
-        check(issues, "target", intent.target(), "printed_fire_indicator".equals(intent.target()), "unsupported");
+        check(issues, "target", intent.target(), intent.target() != null && TARGETS.contains(intent.target()), "unsupported");
+        if (intent.additionalTargets() != null) {
+            var unique = new HashSet<String>();
+            unique.add(intent.target());
+            for (var target : intent.additionalTargets()) {
+                if (target == null || !TARGETS.contains(target) || !unique.add(target)) {
+                    issues.add(new IntentIssue("target", "unsupported"));
+                    break;
+                }
+            }
+        }
+        if (intent.nearbyRadius() != null || intent.nearbyTypes() != null)
+            check(issues, "nearbyRadius", intent.nearbyRadius(),
+                    intent.nearbyRadius() != null && intent.nearbyRadius() >= 1 && intent.nearbyRadius() <= 16, "invalid");
+        if (intent.nearbyTypes() != null) {
+            var unique = new HashSet<String>();
+            for (var type : intent.nearbyTypes()) {
+                if (type == null || !(TARGETS.contains(type) || "wall".equals(type)) || !unique.add(type)) {
+                    issues.add(new IntentIssue("nearbyTypes", "unsupported"));
+                    break;
+                }
+            }
+        }
+        if (intent.instructions() != null)
+            check(issues, "instructions", intent.instructions(), intent.instructions().length() <= MAX_INSTRUCTIONS, "unsupported");
         var preferences = intent.preferences();
         if (preferences == null) issues.add(new IntentIssue("preferences", "missing"));
         else {
@@ -161,9 +209,9 @@ public final class SavedMissionDetails {
                 throw new IllegalArgumentException("Unsupported room file.");
             var room = document.getAsJsonObject("room");
             String shape = string(room, "shape");
-            int width = switch (shape) { case "square" -> 6; case "rectangle", "l_shaped" -> 8; default -> 0; };
-            int height = switch (shape) { case "square" -> 6; case "rectangle" -> 5; case "l_shaped" -> 8; default -> 0; };
-            if (width == 0 || integer(room, "schemaVersion") != 1 || integer(room, "width") != width || integer(room, "height") != height)
+            int width = switch (shape) { case "custom" -> integer(room, "width"); case "square" -> 6; case "rectangle", "l_shaped" -> 8; default -> 0; };
+            int height = switch (shape) { case "custom" -> integer(room, "height"); case "square" -> 6; case "rectangle" -> 5; case "l_shaped" -> 8; default -> 0; };
+            if (width < 3 || width > 12 || height < 3 || height > 12 || integer(room, "schemaVersion") != 1 || integer(room, "width") != width || integer(room, "height") != height)
                 throw new IllegalArgumentException("Invalid room geometry.");
             int revision = integer(room, "revision");
             if (revision < 0 || revision > 1000000) throw new IllegalArgumentException("Invalid layout revision.");
@@ -171,28 +219,39 @@ public final class SavedMissionDetails {
             result.addProperty("schemaVersion", 1); result.addProperty("shape", shape);
             result.addProperty("width", width); result.addProperty("height", height);
             result.addProperty("revision", revision); result.addProperty("smoke", bool(room, "smoke"));
+            if (room.has("sightRange")) {
+                int range = integer(room, "sightRange");
+                if (range < 1 || range > 16) throw new IllegalArgumentException("Invalid sight range.");
+                result.addProperty("sightRange", range);
+            }
+            if (room.has("smokeAfter")) {
+                int action = integer(room, "smokeAfter");
+                if (bool(room, "smoke") || action < 1 || action > 512)
+                    throw new IllegalArgumentException("Schedule smoke after action 1–512 in an initially clear room.");
+                result.addProperty("smokeAfter", action);
+            }
             var robot = room.getAsJsonObject("robot");
             int rx = integer(robot, "x"), ry = integer(robot, "y"), heading = integer(robot, "heading");
             if (!inside(shape, width, height, rx, ry) || heading < 0 || heading > 3) throw new IllegalArgumentException("Invalid robot pose.");
             var pose = new JsonObject(); pose.addProperty("x", rx); pose.addProperty("y", ry); pose.addProperty("heading", heading);
             result.add("robot", pose);
             var objects = room.getAsJsonArray("objects");
-            if (objects.size() > width * height) throw new IllegalArgumentException("Too many objects.");
+            if (objects.size() > 5 * width * height) throw new IllegalArgumentException("Too many objects.");
             var ids = new HashSet<String>(); var slots = new HashSet<String>(); slots.add(rx + "," + ry);
+            var walls = new HashSet<String>();
+            var edges = new HashSet<String>();
             var scheduledFurniture = new HashSet<String>();
             var clean = new JsonArray();
             for (var element : objects) {
                 var object = element.getAsJsonObject();
                 String type = string(object, "type"), id = string(object, "id");
                 int x = integer(object, "x"), y = integer(object, "y");
-                if (!Set.of("door", "window", "fire_picture", "picture", "chair", "table", "bin", "cabinet", "wall", "random_obstacle").contains(type)
-                        || !inside(shape, width, height, x, y) || !slots.add(x + "," + y)
+                if ((!TARGETS.contains(type) && !Set.of("fire_picture", "wall", "random_obstacle").contains(type))
+                        || type.equals("printed_fire_indicator") || !inside(shape, width, height, x, y)
+                        || (!type.equals("window") && !slots.add(x + "," + y))
                         || !id.matches("object-[1-9][0-9]{0,6}") || Integer.parseInt(id.substring(7)) > revision || !ids.add(id))
                     throw new IllegalArgumentException("Invalid room object.");
-                if (type.equals("window")
-                        && inside(shape,width,height,x-1,y) && inside(shape,width,height,x+1,y)
-                        && inside(shape,width,height,x,y-1) && inside(shape,width,height,x,y+1))
-                    throw new IllegalArgumentException("Window needs a boundary slot.");
+                if (type.equals("wall")) walls.add(x + "," + y);
                 var item = new JsonObject(); item.addProperty("id", id); item.addProperty("type", type);
                 if (type.equals("chair") || type.equals("table")) scheduledFurniture.add(id);
                 item.addProperty("x", x); item.addProperty("y", y);
@@ -227,10 +286,23 @@ public final class SavedMissionDetails {
             }
             for (int index = 0; index < objects.size(); index++) {
                 var object = objects.get(index).getAsJsonObject();
+                // Resolve faces after collecting all interior walls, independent of file order.
+                if (string(object, "type").equals("window")) {
+                    int x = integer(object, "x"), y = integer(object, "y");
+                    int[] xs = {x, x+1, x, x-1}, ys = {y-1, y, y+1, y};
+                    int side = 0;
+                    if (object.has("side")) side = SIDES.indexOf(string(object, "side"));
+                    else while (side < 4 && inside(shape, width, height, xs[side], ys[side])) side++;
+                    if (side < 0 || side > 3 || walls.contains(x + "," + y)
+                            || (inside(shape, width, height, xs[side], ys[side]) && !walls.contains(xs[side] + "," + ys[side]))
+                            || !edges.add(x + "," + y + "," + side))
+                        throw new IllegalArgumentException("Window needs a free wall face.");
+                    clean.get(index).getAsJsonObject().addProperty("side", SIDES.get(side));
+                }
                 if (!object.has("candidatePositions")) continue;
                 var candidates = object.getAsJsonArray("candidatePositions");
-                if (!string(object, "type").equals("fire_picture") || candidates.size() < 2 || candidates.size() > width * height)
-                    throw new IllegalArgumentException("Invalid fire picture candidates.");
+                if (!VARIABLE_TYPES.contains(string(object, "type")) || candidates.size() < 2 || candidates.size() > width * height)
+                    throw new IllegalArgumentException("Invalid candidate positions.");
                 var anchor = integer(object, "x") + "," + integer(object, "y");
                 var seen = new HashSet<String>();
                 var positions = new JsonArray();
@@ -239,13 +311,13 @@ public final class SavedMissionDetails {
                     int x = integer(position, "x"), y = integer(position, "y");
                     var slot = x + "," + y;
                     if (!inside(shape, width, height, x, y) || !seen.add(slot) || (!slot.equals(anchor) && !slots.add(slot)))
-                        throw new IllegalArgumentException("Invalid or occupied fire picture candidate.");
+                        throw new IllegalArgumentException("Invalid or occupied candidate position.");
                     var normalizedPosition = new JsonObject();
                     normalizedPosition.addProperty("x", x);
                     normalizedPosition.addProperty("y", y);
                     positions.add(normalizedPosition);
                 }
-                if (!seen.contains(anchor)) throw new IllegalArgumentException("Fire picture candidates must include its original slot.");
+                if (!seen.contains(anchor)) throw new IllegalArgumentException("Candidate positions must include the original slot.");
                 clean.get(index).getAsJsonObject().add("candidatePositions", positions);
             }
             result.add("objects", clean);

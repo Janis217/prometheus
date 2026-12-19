@@ -1,0 +1,69 @@
+{
+  "format": "prometheus.room-scenario",
+  "version": 1,
+  "room": {
+    "schemaVersion": 1,
+    "revision": 8,
+    "shape": "square",
+    "width": 6,
+    "height": 6,
+    "smoke": false,
+    "objects": [
+      {
+        "id": "object-1",
+        "type": "chair",
+        "x": 2,
+        "y": 1
+      },
+      {
+        "id": "object-2",
+        "type": "chair",
+        "x": 4,
+        "y": 4
+      },
+      {
+        "id": "object-3",
+        "type": "fire_picture",
+        "x": 4,
+        "y": 1
+      },
+      {
+        "id": "object-4",
+        "type": "fire_picture",
+        "x": 1,
+        "y": 4
+      },
+      {
+        "id": "object-5",
+        "type": "picture",
+        "x": 3,
+        "y": 2
+      },
+      {
+        "id": "object-6",
+        "type": "window",
+        "x": 5,
+        "y": 4
+      },
+      {
+        "id": "object-7",
+        "type": "bin",
+        "x": 3,
+        "y": 5
+      },
+      {
+        "id": "object-8",
+        "type": "door",
+        "x": 3,
+        "y": 3,
+        "locked": true,
+        "open": false
+      }
+    ],
+    "robot": {
+      "x": 0,
+      "y": 0,
+      "heading": 1
+    }
+  }
+}

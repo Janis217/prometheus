@@ -1,0 +1,155 @@
+{
+  "format": "prometheus.room-scenario",
+  "version": 1,
+  "room": {
+    "schemaVersion": 1,
+    "revision": 19,
+    "shape": "custom",
+    "width": 9,
+    "height": 6,
+    "smoke": false,
+    "objects": [
+      {
+        "id": "object-2",
+        "type": "wall",
+        "x": 4,
+        "y": 0
+      },
+      {
+        "id": "object-3",
+        "type": "wall",
+        "x": 4,
+        "y": 1
+      },
+      {
+        "id": "object-4",
+        "type": "wall",
+        "x": 4,
+        "y": 3
+      },
+      {
+        "id": "object-5",
+        "type": "wall",
+        "x": 4,
+        "y": 4
+      },
+      {
+        "id": "object-6",
+        "type": "wall",
+        "x": 4,
+        "y": 5
+      },
+      {
+        "id": "object-7",
+        "type": "door",
+        "x": 4,
+        "y": 2,
+        "locked": false,
+        "open": false,
+        "opensToward": "east"
+      },
+      {
+        "id": "object-8",
+        "type": "window",
+        "x": 3,
+        "y": 1,
+        "side": "east"
+      },
+      {
+        "id": "object-9",
+        "type": "window",
+        "x": 0,
+        "y": 2,
+        "side": "west"
+      },
+      {
+        "id": "object-10",
+        "type": "window",
+        "x": 7,
+        "y": 0,
+        "side": "north"
+      },
+      {
+        "id": "object-11",
+        "type": "window",
+        "x": 8,
+        "y": 3,
+        "side": "east"
+      },
+      {
+        "id": "object-12",
+        "type": "exit_sign",
+        "x": 8,
+        "y": 1
+      },
+      {
+        "id": "object-13",
+        "type": "alarm",
+        "x": 3,
+        "y": 5
+      },
+      {
+        "id": "object-14",
+        "type": "debris",
+        "x": 6,
+        "y": 2
+      },
+      {
+        "id": "object-15",
+        "type": "cabinet",
+        "x": 1,
+        "y": 4
+      },
+      {
+        "id": "object-16",
+        "type": "table",
+        "x": 2,
+        "y": 1
+      },
+      {
+        "id": "object-17",
+        "type": "chair",
+        "x": 2,
+        "y": 0
+      },
+      {
+        "id": "object-18",
+        "type": "extinguisher",
+        "x": 1,
+        "y": 0,
+        "candidatePositions": [
+          {
+            "x": 1,
+            "y": 0
+          },
+          {
+            "x": 7,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "object-19",
+        "type": "first_aid_kit",
+        "x": 7,
+        "y": 4,
+        "candidatePositions": [
+          {
+            "x": 7,
+            "y": 4
+          },
+          {
+            "x": 2,
+            "y": 5
+          }
+        ]
+      }
+    ],
+    "robot": {
+      "x": 0,
+      "y": 2,
+      "heading": 1
+    },
+    "sightRange": 4
+  }
+}

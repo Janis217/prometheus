@@ -19,5 +19,18 @@
 .robot-map-key i { width:13px; height:13px; border-radius:3px; border:1px solid #17273825; background:#344151 }
 .robot-map-key .route-key { width:22px; height:0; border:0; border-top:2px dashed #983d09; background:none }
 .player-shell .player-grid { grid-template-columns:minmax(0,2fr) minmax(290px,1fr) }
+.robot-map-grid > svg.planned-pushes { z-index:4; stroke:#7a2fb5; stroke-width:.075; stroke-dasharray:none }
+.robot-map-key .push-key { width:22px; height:0; border:0; border-top:3px solid #7a2fb5; background:none }
 @media(max-width:1050px){.player-shell .player-grid { grid-template-columns:minmax(0,1fr) }}
 @media(max-width:700px){.map-pair { grid-template-columns:minmax(0,1fr) }.player-shell .player-grid .panel { padding:14px }}
+
+[data-room="grid"] .wall-control { position:absolute; z-index:5; padding:0; border:2px dashed #11665c; border-radius:3px; background:#bdece1; cursor:pointer }
+.wall-control[data-edge="north"],.wall-control[data-edge="south"] { left:18%; width:64%; height:24% }
+.wall-control[data-edge="west"],.wall-control[data-edge="east"] { top:18%; height:64%; width:24% }
+.wall-control[data-edge="north"] { top:-2px }
+.wall-control[data-edge="south"] { bottom:-2px }
+.wall-control[data-edge="west"] { left:-2px }
+.wall-control[data-edge="east"] { right:-2px }
+[data-room="grid"] .wall-control.glazed { background:transparent; border-color:transparent }
+[data-room="grid"] .wall-control:is(:hover,:focus-visible) { background:#52c9ac; outline:2px solid #163b46 }
+[data-room="grid"] .glazed:is(:hover,:focus-visible) { background:#ffc9bb }

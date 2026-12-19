@@ -1,0 +1,50 @@
+{
+  "format": "prometheus.room-scenario",
+  "version": 1,
+  "room": {
+    "schemaVersion": 1,
+    "revision": 5,
+    "shape": "custom",
+    "width": 5,
+    "height": 4,
+    "smoke": false,
+    "objects": [
+      {
+        "id": "object-1",
+        "type": "fire_picture",
+        "x": 1,
+        "y": 0
+      },
+      {
+        "id": "object-2",
+        "type": "window",
+        "x": 3,
+        "y": 0,
+        "side": "north"
+      },
+      {
+        "id": "object-3",
+        "type": "alarm",
+        "x": 2,
+        "y": 1
+      },
+      {
+        "id": "object-4",
+        "type": "fire_picture",
+        "x": 3,
+        "y": 3
+      },
+      {
+        "id": "object-5",
+        "type": "first_aid_kit",
+        "x": 4,
+        "y": 3
+      }
+    ],
+    "robot": {
+      "x": 0,
+      "y": 0,
+      "heading": 1
+    }
+  }
+}

@@ -24,7 +24,16 @@ public class OpenAIProperties {
         key = localKey;
         openaivsazureopenai = OPENAI;
         url = "https://api.openai.com/v1/chat/completions";
-        if (model == null || model.isBlank()) model = "gpt-4.1-mini";
+        if (model == null || model.isBlank()) {
+            model = "gpt-4.1-mini";
+            // Mission chat and AI pilot need reliable instruction following. An explicit route still wins.
+            if (!routes.containsKey(InferencePurpose.EXTRACTION)) {
+                var route = new InferenceRoute();
+                route.setModel("gpt-5.2");
+                route.setReasoningEffort("none");
+                routes.put(InferencePurpose.EXTRACTION, route);
+            }
+        }
     }
 
     private static final String OPENAI = "openai";

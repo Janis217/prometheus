@@ -1,37 +1,42 @@
-import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=kit-8';
-import {renderRobotMap,mapLegend} from './robot-map.js?v=kit-8';
-import {createRoom,inside,wallSlot,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=route-9';
-import {directionNames,fireCandidateAt,obstacleMoves,randomObstacleOutcomes,requiresWallSlot} from './room-world.js?v=kit-8';
-import {taskSpecification} from './task-specification.js?v=kit-8';
-import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=kit-8';
-import {formatActionEvent} from './simulation-actions.js?v=kit-8';
+import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-17';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-17';
+import {createRoom,inside,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=nearby-17';
+import {variableTypes,directionNames,candidateAt,obstacleMoves,randomObstacleOutcomes,floorAt,windowsAt,wallSides,removeObject} from './room-world.js?v=nearby-17';
+import {taskSpecification} from './task-specification.js?v=nearby-17';
+import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=nearby-17';
+import {formatActionEvent} from './simulation-actions.js?v=nearby-17';
 
-const names={robot:'Robot start',door:'Door',window:'Window',fire_picture:'Fire picture',picture:'Non-fire picture',chair:'Chair',table:'Table',bin:'Bin',cabinet:'Cabinet',wall:'Interior wall',random_obstacle:'Random obstacle tile',erase:'Remove object'};
+const names={robot:'Robot start',door:'Door',window:'Window',extinguisher:'Fire extinguisher',first_aid_kit:'First aid kit',alarm:'Fire alarm',exit_sign:'Exit sign',debris:'Debris',fire_picture:'Fire picture',picture:'Non-fire picture',chair:'Chair',table:'Table',bin:'Bin',cabinet:'Cabinet',wall:'Interior wall',random_obstacle:'Random obstacle tile',erase:'Remove object'};
 export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMission=()=>null,configureTask=null,builderOnly=false}={}) {
   let room=createRoom(), run=null, generated=false, timer=null, importing=false, importVersion=0;
   let binding=null, bindingError='';
   root.innerHTML=`<hr><h3 class="h6">Room simulation builder</h3>
-    <p class="small">Each slot is one metre. Windows need boundary slots. Doors and pictures can also use interior slots.</p>
+    <p class="small">Each square is one metre. Select Window to build on the perimeter or along an interior wall.</p>
     <div class="d-flex flex-wrap gap-2 align-items-end">
-      <label>Room shape<select class="form-select" data-room="shape"><option value="square">Square</option><option value="rectangle">Rectangle</option><option value="l_shaped">L-shaped</option></select></label>
+      <label>Room shape<select class="form-select" data-room="shape"><option value="square">Square</option><option value="rectangle">Rectangle</option><option value="l_shaped">L-shaped</option><option value="custom">Custom rectangle</option></select></label>
+      <label hidden>Width (m)<input class="form-control" type="number" min="3" max="12" data-room="width"></label>
+      <label hidden>Height (m)<input class="form-control" type="number" min="3" max="12" data-room="height"></label>
       <label>Place item<select class="form-select" data-room="tool">${Object.entries(names).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
       <label hidden>Door state<select class="form-select" data-room="door-state"><option value="closed">Closed, unlocked</option><option value="open">Open</option><option value="locked">Locked</option><option value="random">Random at run start</option></select></label>
       <label hidden>Door opens toward<select class="form-select" data-room="door-swing"><option value="">Unspecified</option>${directionNames.map(direction=>`<option value="${direction}">${direction[0].toUpperCase()+direction.slice(1)}</option>`).join('')}</select></label>
       <label hidden><input type="checkbox" data-room="door-tools"> Tools can open this lock</label>
-      <label><input type="checkbox" data-room="smoke"> Smoke (one field ahead)</label>
+      <label><input type="checkbox" data-room="smoke"> Smoke from start (one tile ahead)</label>
+      <label>Smoke after action<input class="form-control" type="number" min="1" max="512" step="1" placeholder="Never" data-room="smoke-after" aria-describedby="smoke-help"></label>
+      <label>Clear-air sight (m)<input class="form-control" type="number" min="1" max="16" placeholder="Unlimited" data-room="sight-range"></label>
       <label>Starting direction<select class="form-select" data-room="heading"><option value="0">North</option><option value="1" selected>East</option><option value="2">South</option><option value="3">West</option></select></label>
     </div>
+    <p id="smoke-help" data-room="smoke-help" class="small mt-2">Leave blank for clear visibility or enter 1–512. The initial observation is action 1. Smoke then limits sight to one tile for the rest of the run.</p>
     <fieldset data-room="obstacle-outcomes" hidden>
       <legend class="h6">Random tile outcomes</legend>
       ${randomObstacleOutcomes.map(type=>`<label class="me-2"><input type="checkbox" data-obstacle-outcome="${type}" checked> ${names[type]??'Empty'}</label>`).join('')}
       <p class="small">Choose at least two outcomes, then place the tile. To change a saved tile, remove it and place it again.</p>
     </fieldset>
-    <p class="small mt-2" data-room="builder-help">Choose an item, then a highlighted valid slot. Shape changes clear the room. Interior walls, tall cabinets and closed doors block sight and movement. At human eye level the robot sees over chairs, tables and bins but must walk around them.</p>
+    <p class="small mt-2" data-room="builder-help">Choose an item, then a highlighted valid slot. Shape changes clear the room. Interior walls, tall cabinets and closed doors block sight and movement. Furniture, debris, extinguishers and first aid kits occupy floor space. Alarm and exit signs are flat markers.</p>
     <details data-room="fire-candidates" class="my-2">
-      <summary>Fire picture candidate positions</summary>
-      <p class="small">Place a fire picture first. Add free slots by their grid coordinates. The original slot is always included, and all candidates are reserved for that picture.</p>
+      <summary>Random starting positions</summary>
+      <p class="small">Place a picture, safety item or debris, then add possible positions by their grid coordinates. Each run picks one reserved square, including the original.</p>
       <fieldset data-room="candidate-controls">
-        <label>Fire picture<select class="form-select" data-room="candidate-picture"></select></label>
+        <label>Object<select class="form-select" data-room="candidate-picture"></select></label>
         <label>Candidate x<input class="form-control" type="number" min="0" step="1" data-room="candidate-x"></label>
         <label>Candidate y<input class="form-control" type="number" min="0" step="1" data-room="candidate-y"></label>
         <button type="button" class="btn btn-outline-ink btn-sm" data-room="candidate-add">Add candidate</button>
@@ -56,7 +61,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       <button type="button" class="btn btn-outline-ink btn-sm" data-room="report">Export run report</button>
     </div>
     <p class="small">${builderOnly?'Save named rooms using the controls above. Import and export transfer a layout between browsers or server addresses.':'Saved rooms belong to the connected mission instance in this browser. Room files contain the layout only; your current task remains unchanged. Export a run report before returning to the builder to keep its timeline.'}</p>
-    <link rel="stylesheet" href="${new URL('./robot-map.css?v=kit-8',import.meta.url)}">
+    <link rel="stylesheet" href="${new URL('./robot-map.css?v=nearby-17',import.meta.url)}">
     <div class="robot-map-key" data-room="door-key">${doorLegend}</div>
     <div data-room="maps" class="my-2">
       <div><h3 data-room="overview-title" hidden>Operator overview</h3>
@@ -138,16 +143,48 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
   }
   function validSlot(type,x,y){
     if (run || importing || !inside(room,x,y)) return false;
-    if (type==='erase') return room.objects.some(o=>o.x===x&&o.y===y);
-    return !room.objects.some(o=>o.x===x&&o.y===y)
-      && !fireCandidateAt(room,x,y)
+    if (type==='erase') return !!floorAt(room,x,y);
+    if (type==='window') return false;
+    return !floorAt(room,x,y)
+      && !candidateAt(room,x,y)
       && (type==='robot'||room.robot.x!==x||room.robot.y!==y)
-      && (!requiresWallSlot(type)||wallSlot(room,x,y));
+      && (type!=='wall'||!windowsAt(room,x,y).length);
+  }
+  function appendSlot(cell,x,y,tool,windows){
+    const wrapper=document.createElement('div');
+    wrapper.style.cssText='position:relative;min-width:0';
+    cell.style.width='100%';
+    wrapper.append(cell);el('grid').append(wrapper);
+    if(!['window','erase'].includes(tool)||run||importing||getSavedMission())return;
+    for(const side of wallSides(room,x,y)){
+      const pane=windows.find(o=>o.side===side);
+      if(!pane&&tool==='erase')continue;
+      const button=document.createElement('button');
+      button.type='button';button.dataset.edge=side;
+      button.title=`${pane?'Remove':'Add'} window on ${side} wall at (${x}, ${y})`;
+      button.setAttribute('aria-label',button.title);
+      button.className='wall-control';
+      if(pane)button.classList.add('glazed');
+      button.onclick=()=>attempt(()=>{
+        if(pane)removeObject(room,pane);
+        else place(room,'window',x,y,{side});
+        generated=false;message(`Window ${pane?'removed from':'added to'} the ${side} wall at (${x}, ${y}).`);
+      });
+      wrapper.append(button);
+    }
   }
   function render(){
     const saved=getSavedMission();
     root.querySelector('h3').textContent=saved?'Saved mission simulation':'Room simulation builder';
-    for(const name of ['shape','tool','smoke','heading'])el(name).parentElement.hidden=!!saved;
+    for(const name of ['width','height']){
+      el(name).value=room[name];
+      el(name).parentElement.hidden=!!saved||room.shape!=='custom';
+    }
+    el('sight-range').value=room.sightRange??'';
+    for(const name of ['shape','tool','smoke','heading','sight-range'])el(name).parentElement.hidden=!!saved;
+    el('smoke-after').parentElement.hidden=el('smoke-help').hidden=!!saved||room.smoke;
+    el('smoke-after').disabled=!!run||importing||room.smoke;
+    el('smoke-after').value=room.smokeAfter??'';
     const doorSelected=!saved && el('tool').value==='door';
     const doorState=el('door-state').value;
     el('door-state').parentElement.hidden=!doorSelected;
@@ -172,10 +209,10 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     el('fire-candidates').hidden=!!saved||!!run;
     el('candidate-controls').disabled=importing;
     const picturePicker=el('candidate-picture'), selectedPicture=picturePicker.value;
-    picturePicker.replaceChildren(new Option('Choose a fire picture',''));
-    for(const picture of room.objects.filter(object=>object.type==='fire_picture'))
-      picturePicker.add(new Option(`Fire picture (${picture.x}, ${picture.y})`,picture.id));
-    const picture=room.objects.find(object=>object.id===selectedPicture&&object.type==='fire_picture');
+    picturePicker.replaceChildren(new Option('Choose an object',''));
+    for(const picture of room.objects.filter(object=>variableTypes.includes(object.type)))
+      picturePicker.add(new Option(`${names[picture.type]} (${picture.x}, ${picture.y})`,picture.id));
+    const picture=room.objects.find(object=>object.id===selectedPicture&&variableTypes.includes(object.type));
     picturePicker.value=picture?.id??'';
     el('candidate-add').disabled=!picture;
     el('candidate-list').replaceChildren(...(picture?.candidatePositions||[]).map(position=>{
@@ -218,14 +255,17 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       const cell=document.createElement('button');cell.type='button';
       cell.dataset.x=x;cell.dataset.y=y;
       cell.style.cssText='position:relative;display:grid;place-items:center;padding:0;opacity:1;aspect-ratio:1;min-width:0;border:1px solid #888;border-radius:4px;font-weight:bold';
-      const exists=inside(world,x,y), object=world.objects.find(o=>o.x===x&&o.y===y), robot=world.robot.x===x&&world.robot.y===y;
+      const exists=inside(world,x,y), object=floorAt(world,x,y), robot=world.robot.x===x&&world.robot.y===y;
       const seen=visible?.has(`${x},${y}`), valid=!saved&&validSlot(tool,x,y);
-      const candidate=!run&&!object&&fireCandidateAt(world,x,y);
+      const candidate=!run&&!object&&candidateAt(world,x,y);
       cell.style.visibility=exists?'visible':'hidden';
       cell.style.background=run?(seen?'#d4edda':run.known.includes(`${x},${y}`)?'#dbeafe':'#e3e3e3'):(valid?'#dbeafe':'#eee');
       cell.style.color='#17202a';
+      drawWalls(cell,world,x,y);
       drawRoomIcon(cell,roomIcon(object,candidate||object?.candidatePositions),robot?world.robot.heading:null);
-      let detail=object?names[object.type]:candidate?`Fire picture candidate for (${candidate.x}, ${candidate.y})`:'empty';
+      const windows=windowsAt(world,x,y);
+      const glazing=drawWindows(cell,windows.map(o=>o.side));
+      let detail=object?names[object.type]:candidate?`${names[candidate.type]} candidate for (${candidate.x}, ${candidate.y})`:'empty';
       if(object?.type==='random_obstacle')detail+=`, possible outcomes ${object.outcomes.join(', ')}`;
       if(object?.randomizeOnStart)detail+=', random at run start';
       else if(object?.type==='door'){
@@ -234,26 +274,25 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
           detail+=object.toolsCanOpen?', tools can open':', tools cannot open';
       }
       if(object?.opensToward)detail+=`, opens toward ${object.opensToward}`;
-      cell.setAttribute('aria-label',`Slot ${x}, ${y}: ${robot?'robot facing '+directionNames[world.robot.heading]+', ':''}${detail}${run?`, ${seen?'visible to robot':run.known.includes(`${x},${y}`)?'mapped earlier':'overview only'}`:''}`);
+      cell.setAttribute('aria-label',`Slot ${x}, ${y}: ${robot?'robot facing '+directionNames[world.robot.heading]+', ':''}${detail}${glazing}${run?`, ${seen?'visible to robot':run.known.includes(`${x},${y}`)?'mapped earlier':'overview only'}`:''}`);
       cell.title=cell.getAttribute('aria-label');cell.disabled=!valid;
       cell.onclick=()=>attempt(()=>{
-        if(tool==='erase'){const removed=room.objects.find(o=>o.x===x&&o.y===y);room.objects=room.objects.filter(o=>o!==removed);
-          if(room.obstacleMoves)room.obstacleMoves=room.obstacleMoves.filter(move=>move.objectId!==removed.id);room.revision++;}
+        if(tool==='erase')removeObject(room,object);
         else place(room,tool,x,y,{locked:doorState==='locked',open:doorState==='open',randomizeOnStart:doorState==='random',
           opensToward:el('door-swing').value||undefined,
           ...(tool==='random_obstacle'?{outcomes:[...el('obstacle-outcomes').querySelectorAll('input:checked')].map(input=>input.dataset.obstacleOutcome)}:{}),
           ...(doorState==='locked'?{toolsCanOpen:el('door-tools').checked}:{})});
         generated=false;message(builderOnly?'Room changed. Save to keep this layout.':'Room changed. Generate it before starting.');
-      });el('grid').append(cell);
+      });appendSlot(cell,x,y,tool,windows);
     }
-    el('pose').textContent=run?`Simulated robot: (${world.robot.x}, ${world.robot.y}), ${['north','east','south','west'][world.robot.heading]}. Action: ${run.currentAction}. Phase: ${run.phase}. Green shows the current camera view, blue shows previously mapped cells and grey shows the operator overview.`:saved?'Saved initial room and robot pose. Run starts from this layout.':'Place the robot and room objects using the highlighted slots.';
+    el('pose').textContent=run?`Simulated robot: (${world.robot.x}, ${world.robot.y}), ${['north','east','south','west'][world.robot.heading]}. Action: ${run.currentAction}. Phase: ${run.phase}. Green shows the current camera view, blue shows previously mapped cells and grey shows the operator overview.`:saved?'Saved initial room and robot pose. Run starts from this layout.':tool==='window'?'Select a dashed wall segment to add a window. Select blue glass to remove it. The floor stays free.':tool==='erase'?'Select an object or a window to remove it. Removing an interior wall also removes its windows.':'Place the robot and room objects using the highlighted slots.';
     el('specification').textContent=run?JSON.stringify(run.specification,null,2):'No room snapshot bound yet.';
     const selected=el('target').value;el('target').replaceChildren(new Option('Choose a visible object',''));
-    if(run)for(const o of world.objects.filter(o=>visible.has(`${o.x},${o.y}`)))el('target').add(new Option(`${names[o.type]} (${o.x}, ${o.y})`,o.id));
+    if(run)for(const o of world.objects.filter(o=>visible.has(`${o.x},${o.y}`)))el('target').add(new Option(`${names[o.type]}${o.side?' · '+o.side+' wall':''} (${o.x}, ${o.y})`,o.id));
     el('target').value=selected;
     root.querySelectorAll('[data-room-action]').forEach(button=>{button.disabled=!active()||(timer!==null&&button.dataset.roomAction!=='stop');});
     el('door-method').disabled=!active()||timer!==null;
-    for(const name of ['shape','tool','door-state','door-swing','door-tools','smoke','heading','generate','import'])el(name).disabled=!!run||importing;
+    for(const name of ['shape','width','height','sight-range','tool','door-state','door-swing','door-tools','smoke','heading','generate','import'])el(name).disabled=!!run||importing;
     for(const name of ['obstacle-object','obstacle-action','obstacle-x','obstacle-y','obstacle-add'])el(name).disabled=!!run||importing;
     const hasScope=!!getScope().agentId;
     el('save').disabled=!!run||importing||!hasScope;el('load').disabled=!!run||importing||!hasScope;
@@ -310,9 +349,34 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
     finally{if(version===importVersion){importing=false;render();}}
   };
   el('shape').onchange=()=>attempt(()=>{room=createRoom(el('shape').value);el('smoke').checked=false;el('heading').value='1';generated=false;message('New room. Place objects and the robot.');});
+  for(const name of ['width','height'])el(name).onchange=()=>attempt(()=>{
+    const next={...room,[name]:el(name).valueAsNumber,revision:room.revision+1};
+    try{room=validatedRoom(next);}
+    catch{throw new Error('Use 3–12 metres and keep all objects, windows and scheduled positions inside the new layout.');}
+    generated=false;message('Room resized. Save to keep the new dimensions.');
+  });
+  el('sight-range').onchange=()=>attempt(()=>{
+    const field=el('sight-range'),next={...room,revision:room.revision+1};
+    if(field.value===''&&!field.validity.badInput)delete next.sightRange;
+    else next.sightRange=field.valueAsNumber;
+    room=validatedRoom(next);generated=false;
+  });
   el('tool').onchange=render;
   el('door-state').onchange=render;
-  el('smoke').onchange=()=>attempt(()=>{room.smoke=el('smoke').checked;room.revision++;generated=false;});
+  el('smoke').onchange=()=>attempt(()=>{
+    room.smoke=el('smoke').checked;
+    if(room.smoke)delete room.smokeAfter;
+    room.revision++;generated=false;
+  });
+  el('smoke-after').onchange=()=>attempt(()=>{
+    const field=el('smoke-after'),next=structuredClone(room);
+    if(field.validity.badInput)throw new Error('Choose an action from 1 to 512.');
+    if(field.value==='')delete next.smokeAfter;
+    else next.smokeAfter=field.valueAsNumber;
+    next.revision++;
+    room=validatedRoom(next);generated=false;
+    message(room.smokeAfter?`Smoke will appear after action ${room.smokeAfter}.`:'Smoke schedule removed.');
+  });
   el('heading').onchange=()=>attempt(()=>{room.robot.heading=Number(el('heading').value);room.revision++;generated=false;});
   el('generate').onclick=()=>attempt(()=>{generated=true;message(`Generated ${room.shape.replaceAll('_',' ')} room, revision ${room.revision}. Review the task, then start.`);});
   el('start').onclick=()=>attempt(()=>{

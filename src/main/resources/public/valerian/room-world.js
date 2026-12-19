@@ -1,26 +1,47 @@
 // Deterministic, browser-local demonstration. No hardware or provider calls.
-export const shapes = {square:[6,6], rectangle:[8,5], l_shaped:[8,8]};
+export const shapes = {square:[6,6], rectangle:[8,5], l_shaped:[8,8], custom:[8,6]};
 export const headings = [[0,-1],[1,0],[0,1],[-1,0]];
 export const directionNames = Object.freeze(['north','east','south','west']);
 const furnitureTypes = ['chair','table','bin','cabinet'];
 export const randomObstacleOutcomes = Object.freeze(['empty',...furnitureTypes]);
-const fixedObstacles = new Set([...furnitureTypes,'wall']);
-const objectTypes = new Set([...fixedObstacles,'fire_picture','picture','door','window','random_obstacle']);
+const fixedObstacles = new Set([...furnitureTypes,'wall','debris','extinguisher','first_aid_kit']);
+const objectTypes = new Set([...fixedObstacles,'alarm','exit_sign','fire_picture','picture','door','window','random_obstacle']);
 const key = (x,y) => `${x},${y}`;
 export function inside(room,x,y) {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < room.width && y < room.height
     && !(room.shape === 'l_shaped' && x >= 4 && y >= 4);
 }
-export function createRoom(shape = 'square') {
+export function createRoom(shape = 'square', dimensions = {}) {
   if (typeof shape!=='string'||!Object.hasOwn(shapes,shape)) throw new Error('Choose a supported room shape.');
-  const [width,height] = shapes[shape];
+  const [w,h] = shapes[shape];
+  const {width=w,height=h}=shape==='custom'?dimensions:{};
+  if(![width,height].every(n=>Number.isInteger(n)&&n>=3&&n<=12))
+    throw new Error('Choose a width and height from 3 to 12 metres.');
   return {schemaVersion:1, revision:0, shape, width, height, smoke:false, objects:[], robot:{x:0,y:0,heading:1}};
 }
-export function wallSlot(room,x,y) {
-  return inside(room,x,y) && headings.some(([dx,dy]) => !inside(room,x+dx,y+dy));
+// A window belongs to a wall face. x,y identify the adjoining floor, never an occupied slot.
+export const onFloor=object=>object.type!=='window';
+export const floorAt=(room,x,y)=>room.objects.find(o=>onFloor(o)&&o.x===x&&o.y===y);
+export const windowsAt=(room,x,y)=>room.objects.filter(o=>!onFloor(o)&&o.x===x&&o.y===y);
+export function wallSides(room,x,y){
+  if(!inside(room,x,y)||floorAt(room,x,y)?.type==='wall')return [];
+  return directionNames.filter((side,i)=>{
+    const [dx,dy]=headings[i];
+    return !inside(room,x+dx,y+dy)||floorAt(room,x+dx,y+dy)?.type==='wall';
+  });
 }
-export function requiresWallSlot(type) {
-  return type === 'window';
+export function wallSlot(room,x,y){return wallSides(room,x,y).length>0;}
+export function windowSide(room,x,y,side){
+  // Old rooms used a boundary tile. Resolve corners clockwise from north.
+  if(side===undefined)side=directionNames.find((_,i)=>!inside(room,x+headings[i][0],y+headings[i][1]));
+  if(!wallSides(room,x,y).includes(side))throw new Error('Choose a wall slot on the perimeter or an interior wall.');
+  return side;
+}
+export function removeObject(room,object){
+  room.objects=room.objects.filter(item=>item!==object);
+  if(object.type==='wall')room.objects=room.objects.filter(item=>onFloor(item)||wallSides(room,item.x,item.y).includes(item.side));
+  if(room.obstacleMoves)room.obstacleMoves=room.obstacleMoves.filter(move=>move.objectId!==object.id);
+  room.revision++;
 }
 export function isRoomObjectType(type) {
   return objectTypes.has(type);
@@ -32,15 +53,21 @@ export function validateObstacleOutcomes(outcomes) {
     throw new Error('Choose at least two distinct outcomes for the random obstacle tile.');
   return choices;
 }
-export function fireCandidateAt(room,x,y) {
+export const variableTypes=Object.freeze(['fire_picture','picture','extinguisher','first_aid_kit','exit_sign','alarm','debris']);
+export function candidateAt(room,x,y) {
   return room.objects.find(object => object.candidatePositions?.some(position => position.x===x&&position.y===y));
 }
 export function place(room,type,x,y, options = {}) {
   if (type !== 'robot' && !isRoomObjectType(type)) throw new Error('Unknown object.');
   if (!inside(room,x,y)) throw new Error('Place objects inside the room.');
-  if (requiresWallSlot(type) && !wallSlot(room,x,y)) throw new Error('Choose a wall slot.');
-  if (room.objects.some(item => item.x === x && item.y === y)) throw new Error('This slot is occupied.');
-  if (fireCandidateAt(room,x,y)) throw new Error('This slot is reserved for a fire picture.');
+  if(type==='window'){
+    const side=windowSide(room,x,y,options.side);
+    if(windowsAt(room,x,y).some(item=>item.side===side))throw new Error('This wall already has a window.');
+    room.objects.push({id:`object-${++room.revision}`,type,x,y,side});
+    return;
+  }
+  if (floorAt(room,x,y)||(type==='wall'&&windowsAt(room,x,y).length)) throw new Error('This slot is occupied.');
+  if (candidateAt(room,x,y)) throw new Error('This slot is reserved for a possible starting position.');
   if (type !== 'robot' && room.robot.x === x && room.robot.y === y) throw new Error('Move the robot first.');
   if (type === 'door' && options.opensToward !== undefined && !directionNames.includes(options.opensToward))
     throw new Error('Choose a cardinal direction for the door swing.');
@@ -67,7 +94,7 @@ export function isRelocatableObstacle(object) {
 }
 export function occupiedAt(room,x,y,excludedId) {
   return (room.robot.x===x&&room.robot.y===y)
-    ||room.objects.some(object=>object.id!==excludedId&&object.x===x&&object.y===y);
+    ||room.objects.some(object=>onFloor(object)&&object.id!==excludedId&&object.x===x&&object.y===y);
 }
 export function doorOpeningMethod(door,approach) {
   if(!door?.opensToward)return undefined;
@@ -82,6 +109,15 @@ export function opaque(room,x,y) {
     && (o.type === 'wall' || o.type === 'cabinet' || (o.type === 'door' && !o.open)));
 }
 // Saved scenario data, never executable callbacks. Action numbers are one-based.
+export function validateSightRange(room){
+  if(room.sightRange!==undefined&&(!Number.isInteger(room.sightRange)||room.sightRange<1||room.sightRange>16))
+    throw new Error('Choose a clear-air sight range of 1–16 metres or leave it blank.');
+}
+export function validateSmokeSchedule(room){
+  if(room.smokeAfter===undefined)return;
+  if(room.smoke||!Number.isSafeInteger(room.smokeAfter)||room.smokeAfter<1||room.smokeAfter>512)
+    throw new Error('Schedule smoke after action 1–512 in an initially clear room.');
+}
 export function obstacleMoves(room, input=room.obstacleMoves){
   if(input===undefined)return [];
   if(!Array.isArray(input)||input.length>32)throw new Error('Use at most 32 scheduled obstacle moves.');
@@ -142,7 +178,7 @@ export function visibleCells(room) {
   // Human-scale peripheral vision covers the forward half-plane.
   return new Set(cells.filter(slot=>{
     const [x,y]=slot.split(',').map(Number);
-    return (x-pose.x)*dx+(y-pose.y)*dy>=0;
+    return (x-pose.x)*dx+(y-pose.y)*dy>=0 && (!room.sightRange||Math.hypot(x-pose.x,y-pose.y)<=room.sightRange);
   }));
 }
 

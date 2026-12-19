@@ -126,8 +126,8 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await expect(status).toHaveText('Should the robot avoid all closed doors or try opening unlocked doors?');
     await expect(review).toBeHidden();
     await say('Also put out the fire.');
-    await expect(status).toContainText('The simulator can search a saved room for printed fire indicators');
-    await expect(status).toContainText('Try: Find the printed fire indicator');
+    await expect(status).toContainText('The simulator can inspect equipment');
+    await expect(status).toContainText('Photograph all exit signs and fire extinguishers');
     await expect(review).toBeHidden();
     await say('Just search for the printed indicator.');
     await expect(status).toHaveText('Should the robot avoid all closed doors or try opening unlocked doors?');
@@ -186,7 +186,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await page.evaluate(()=>{window.originalOpen=window.open;window.open=()=>null;});
     await page.getByTestId('mission-run-external').click();
     await expect(page.getByTestId('mission-run-status')).toContainText('Allow a new tab');
-    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=kit-8`);
+    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=nearby-17`);
     await page.evaluate(()=>{window.open=window.originalOpen;});
     const simulationPopup=page.waitForEvent('popup');await page.getByTestId('mission-run-external').click();const player=await simulationPopup;
     await expect(player.locator('#player-title')).toHaveText('Clean flow mission');
@@ -322,16 +322,25 @@ test('player shows scheduled obstacle changes, replans and exports repeatable ev
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
+// Pin speed for cost comparisons. The default high speed can make walking cheaper than moving a bin.
+function balancedSearch(roomId){
+  return {version:1,roomId,roomRevision:1,objective:'Find printed fire indicator',target:'printed_fire_indicator',
+    preferences:{speed:'balanced',thoroughness:'balanced',carefulness:'balanced'},
+    hardConstraints:{avoidClosedDoors:false,skipLockedDoors:false}};
+}
+
 for(const doorX of [1,2]){
   test(`player and report explain the route tradeoff with a lock ${doorX} tiles from start`,async({page})=>{
     const room=createRoom();
-    place(room,'chair',doorX-1,1);if(doorX===2)place(room,'wall',0,1);
+    place(room,'chair',doorX-1,1);
+    // Keep the side passage out of sight until the robot reaches the lock.
+    if(doorX===2){place(room,'wall',0,1);place(room,'wall',1,2);}
     place(room,'door',doorX,0,{locked:true,toolsCanOpen:true});place(room,'fire_picture',5,0);
     room.obstacleMoves=[{action:doorX+1,objectId:room.objects[0].id,x:4,y:4}];
     const review={
       mission:JSON.stringify({missionType:'fire_hotspot_inspection',objective:'Find printed fire indicator',environment:'indoor_flat',
         revision:1,missingInformation:[],approvalState:'awaiting_supervisor_approval'}),
-      savedMission:{name:'Compare routes',configuredRevision:1,room:{id:'00000000-0000-0000-0000-000000000001',
+      savedMission:{name:'Compare routes',configuredRevision:1,intent:balancedSearch('00000000-0000-0000-0000-000000000001'),room:{id:'00000000-0000-0000-0000-000000000001',
         name:'Detour room',revision:1,configuration:JSON.stringify(scenarioDocument(room))}},
     };
     await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
@@ -344,12 +353,12 @@ for(const doorX of [1,2]){
     const decision=page.locator('#timeline details').filter({has:page.getByText('Replanned after door locked',{exact:true})});
     await decision.locator('summary').click();
     await expect(decision.getByText(/Lowest time estimate/)).toBeVisible();
-    await expect(decision.getByText(doorX===1?/Chosen · Approach a lock with tools.*8 estimated units/:/Chosen · Explore more of the room.*10 estimated units/)).toBeVisible();
+    await expect(decision.getByText(doorX===1?/Chosen · Approach a lock with tools.*8 estimated units/:/Chosen · Explore more of the room.*12 estimated units/)).toBeVisible();
     await expect(decision.getByText(doorX===1?/Alternative · Explore more of the room.*10 estimated units/:/Alternative · Approach a lock with tools.*14 estimated units/)).toBeVisible();
     const downloaded=page.waitForEvent('download');await page.locator('#export-run').click();
     const report=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
     const replan=report.events.find(event=>event.decision?.replan?.feedback==='DOOR_LOCKED').decision;
-    expect(replan.selected).toMatchObject(doorX===1?{strategy:'tools',time:8,uncertainty:4}:{strategy:'explore',time:10,uncertainty:8});
+    expect(replan.selected).toMatchObject(doorX===1?{strategy:'tools',time:8,uncertainty:4}:{strategy:'explore',time:12,uncertainty:8});
     expect(JSON.stringify(replan)).not.toContain('toolsCanOpen');
     expect(report.summary.replanCount).toBe(1);
   });
@@ -405,8 +414,9 @@ for(const detour of [true,false]){
 test('paired speed and thoroughness settings change exported time and smoke coverage',async({page})=>{
   const room=createRoom();room.smoke=true;
   place(room,'door',1,0,{locked:true,toolsCanOpen:true});
-  place(room,'fire_picture',0,1);place(room,'fire_picture',5,4);
-  for(let diagonal=1;diagonal<=4;diagonal++)place(room,'wall',diagonal,diagonal);
+  // A full scan reveals the picture in the south-west recess.
+  place(room,'fire_picture',0,1);place(room,'fire_picture',0,5);
+  place(room,'wall',1,5);place(room,'wall',3,5);
   const roomId='00000000-0000-0000-0000-000000000001';
   const preferences={speed:'low',thoroughness:'high',carefulness:'balanced'};
   const review={
@@ -543,13 +553,13 @@ test('the player rejects a contested relocation and clears the approach on retry
   await expect(page.locator('#scene [data-x="1"][data-y="1"]')).toHaveClass(/robot/);
 });
 
-for(const type of ['bin','cabinet']){
+for(const type of ['bin','table','cabinet']){
   test(`autonomous doorway planning compares a detour with relocating a ${type}`,async({page})=>{
     const room=createRoom();place(room,type,1,0);place(room,'door',2,0,{open:true});place(room,'fire_picture',5,0);
     const review={
       mission:JSON.stringify({missionType:'fire_hotspot_inspection',objective:'Find printed fire indicator',environment:'indoor_flat',
         revision:1,missingInformation:[],approvalState:'awaiting_supervisor_approval'}),
-      savedMission:{name:'Doorway route comparison',configuredRevision:1,room:{id:'00000000-0000-0000-0000-000000000001',
+      savedMission:{name:'Doorway route comparison',configuredRevision:1,intent:balancedSearch('00000000-0000-0000-0000-000000000001'),room:{id:'00000000-0000-0000-0000-000000000001',
         name:'Door approach',revision:1,configuration:JSON.stringify(scenarioDocument(room))}},
     };
     await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
@@ -561,18 +571,23 @@ for(const type of ['bin','cabinet']){
     await expect(page.locator('#player-phase')).toHaveText('Completed');
     const decision=page.locator('#timeline details[data-detail-key="2-route"]');
     await decision.locator('summary').click();
-    await expect(decision).toContainText(type==='bin'?'Chosen · Relocate an obstacle':'Chosen · Reach the observed target');
-    await expect(decision).toContainText(type==='bin'?'6 estimated units':'4 for relocation risk');
+    if(type==='cabinet'){
+      await expect(decision).toContainText('Chosen · Explore more of the room');
+      await expect(decision).not.toContainText('fire picture');
+    }else{
+      await expect(decision).toContainText(type==='bin'?'Chosen · Relocate an obstacle':'Chosen · Reach the observed target');
+      await expect(decision).toContainText(type==='bin'?'6 estimated units':'4 for relocation risk');
+    }
     const downloaded=page.waitForEvent('download');await page.locator('#export-run').click();
     const report=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
-    expect(report.events[1].decision.selected.strategy).toBe(type==='bin'?'relocate':'evidence');
+    expect(report.events[1].decision.selected.strategy).toBe(type==='bin'?'relocate':type==='cabinet'?'explore':'evidence');
     expect(report.events[1].action).toBe(type==='bin'?'relocate_obstacle':'turn');
   });
 }
 
 test('paired carefulness settings trade a relocation shortcut for a detour',async({page})=>{
   const room=createRoom();place(room,'bin',1,0);place(room,'door',2,0,{open:true});place(room,'fire_picture',5,0);
-  place(room,'door',2,1,{locked:true,toolsCanOpen:true});
+  place(room,'door',2,2,{locked:true,toolsCanOpen:true});
   const roomId='00000000-0000-0000-0000-000000000001';
   const preferences={speed:'balanced',thoroughness:'balanced',carefulness:'low'};
   const review={
@@ -603,7 +618,7 @@ test('paired carefulness settings trade a relocation shortcut for a detour',asyn
   const [low,high]=reports;
   expect(high.initialRoom).toEqual(low.initialRoom);
   expect(low.events[1]).toMatchObject({action:'relocate_obstacle',decision:{carefulness:'low',selected:{strategy:'relocate',risk:0}}});
-  expect(high.events[1]).toMatchObject({action:'turn',decision:{carefulness:'high',selected:{strategy:'explore'}}});
+  expect(high.events[1]).toMatchObject({action:'turn',decision:{carefulness:'high',selected:{strategy:'evidence'}}});
   expect(high.events[1].decision.alternatives).toContainEqual(expect.objectContaining({strategy:'relocate',risk:4}));
   expect(high.summary.visitedCells).toBeGreaterThan(low.summary.visitedCells);
   expect(high.summary.elapsedSeconds).toBeGreaterThan(low.summary.elapsedSeconds);
@@ -616,11 +631,11 @@ test('paired carefulness settings trade a relocation shortcut for a detour',asyn
 });
 
 test('the player reports heavy relocation time and records robot damage',async({page})=>{
-  const room=createRoom();place(room,'cabinet',1,0);
+  const room=createRoom();place(room,'table',1,0);
   const review={
     mission:JSON.stringify({missionType:'fire_hotspot_inspection',objective:'Find printed fire indicator',environment:'indoor_flat',
       revision:1,missingInformation:[],approvalState:'awaiting_supervisor_approval'}),
-    savedMission:{name:'Move cabinet',configuredRevision:1,room:{id:'00000000-0000-0000-0000-000000000001',
+    savedMission:{name:'Move table',configuredRevision:1,room:{id:'00000000-0000-0000-0000-000000000001',
       name:'Heavy furniture',revision:1,configuration:JSON.stringify(scenarioDocument(room))}},
   };
   await page.route('**/demo/agents/*/mission-review',route=>route.fulfill({json:review}));
@@ -674,4 +689,65 @@ test('simulation refuses missing mission data or invalid access without a fallba
   review={mission:JSON.stringify({revision:1}),savedMission:{configuredRevision:1,name:'Invalid room mission',room:{configuration:'{}'}}};
   await page.reload();await expect(page.locator('#player-status')).toContainText('version 1 room');
   await expect(page.locator('#player')).toBeHidden();await expect(page.locator('#scene .cell')).toHaveCount(0);
+});
+
+for(const fire of [false,true])test((fire?'nearby window check':'mixed search')+' survives room selection, chat, save, reopen and run export',async({page,request})=>{
+  const code=process.env.PROMETHEUS_ROOM_ACCESS_CODE;
+  test.skip(!code,'Requires the isolated room access scope.');
+  let id;
+  try{
+    await page.goto('/');
+    const room=fire?JSON.parse(await readFile('.doc/nearby-windows.json','utf8')).room:createRoom('custom',{width:4,height:3});
+    if(!fire){
+      room.sightRange=3;
+      place(room,'window',1,0,{side:'north'});
+      place(room,'first_aid_kit',1,0);
+      place(room,'fire_picture',3,0);
+    }
+    const target=fire?'Printed fire indicator':'window, first aid kit';
+    const saved=await page.evaluate(async room=>{
+      const {saveLibraryRoom}=await import('/valerian/room-library.js');
+      return saveLibraryRoom(localStorage,{name:'Supply room',room});
+    },room);
+    await page.locator('#start-mission').click();
+    await page.locator('#access-code').fill(code);
+    await page.getByRole('button',{name:'Continue',exact:true}).click();
+    await expect(page.getByTestId('mission-chat')).toBeVisible();
+    id=new URL(page.url()).searchParams.get('agentId');
+    await page.getByTestId('mission-saved-room').selectOption(saved.id+':1');
+    if(!fire)await expect(page.getByTestId('mission-room-preview').locator('[data-icon="first_aid_kit"] [data-window="north"]')).toBeVisible();
+    await page.getByTestId('mission-chat-input').fill(fire?
+      "Find all fire pictures. Report what's around each one and check for windows within 2 tiles. Return to the start.":
+      'Photograph every window and first aid kit. Check for fire signs within two tiles.');
+    await page.getByTestId('mission-chat-send').click();
+    await expect(page.getByTestId('mission-chat-review')).toContainText(target);
+    await expect(page.getByTestId('mission-chat-review')).toContainText('Within 2 tiles of each finding');
+    await page.getByTestId('mission-chat-save').click();
+    await expect(page.getByTestId('mission-run-external')).toBeVisible();
+    await page.reload();
+    await page.getByTestId('mission-edit').click();
+    await expect(page.getByTestId('mission-chat-draft')).toContainText(target);
+    await expect(page.getByTestId('mission-chat-draft')).toContainText('Within 2 tiles of each finding');
+    await page.getByRole('button',{name:'Close draft'}).click();
+    const popup=page.waitForEvent('popup');
+    await page.getByTestId('mission-run-external').click();
+    const player=await popup;
+    if(!fire)await expect(player.locator('#player-room')).toContainText(target);
+    await player.locator('#start').click();
+    await expect(player.locator('#player-phase')).toHaveText('Completed',{timeout:20000});
+    if(fire){
+      await expect(player.locator('#nearby-findings')).toContainText('Nearby window? Yes. 1 seen, nearest 2 tiles away.');
+      await expect(player.locator('#nearby-findings')).toContainText('Nearby window? No.');
+      await expect(player.locator('#nearby-findings')).toContainText('north wall');
+      const download=player.waitForEvent('download');
+      await player.locator('#save-thinking').click();
+      expect(await readFile(await (await download).path(),'utf8')).toContain('Nearby window? No.');
+    }else await expect(player.locator('#nearby-findings strong')).toHaveText([/Nearby fire picture.*Yes.*2 tiles/,/Nearby fire picture.*Yes.*2 tiles/]);
+    const report=await saveRunEvidence(player,'supply-room');
+    expect(report.summary.findingDetails.map(f=>f.nearby.checks[0].status).sort()).toEqual(fire?['no','yes']:['yes','yes']);
+    expect(report.initialRoom).toEqual(room);
+    expect(report.events.at(-1).call.parameters.findings.map(f=>f.type).sort()).toEqual(
+      fire?['printed_fire_indicator','printed_fire_indicator']:['first_aid_kit','window']);
+    await player.close();
+  }finally{if(id)expect((await request.delete(`/demo/agents/${id}`,{headers:{'X-Prometheus-Access-Code':code}})).ok()).toBe(true);}
 });

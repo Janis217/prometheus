@@ -1,11 +1,12 @@
-import {headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=kit-8';
-import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage} from './simulation-actions.js?v=kit-8';
+import {floorAt,headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=nearby-17';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage,isSearchTarget,matchingTarget,targetTypes,searchTargetLabels} from './simulation-actions.js?v=nearby-17';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);
 const blocked=(code,message,data={})=>outcome('blocked',code,message,data,true);
 const invalid=message=>outcome('failed','INVALID_ARGUMENT',message);
 const samePosition=(a,b)=>!!a&&!!b&&a.x===b.x&&a.y===b.y;
+export const smokeStopRequired=run=>run.room.smoke&&run.specification.intent?.hardConstraints?.stopOnSmoke===true;
 function sameData(a,b){
   if(a===b)return true;
   if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
@@ -22,13 +23,15 @@ function evidence(run,p,photo){
   if((photo?'photo':'observation')!==run.specification.simulationOptions.evidence)
     return outcome('blocked','EVIDENCE_POLICY',photo?'Mission requests observation only; no photo captured.':'Mission requires photographic evidence.');
   const target=targetFor(run,p);
-  if(!target||target.type!=='fire_picture')return blocked('TARGET_NOT_VISIBLE','No visible fire picture selected.');
+  const wanted=matchingTarget(run,target);
+  if(!wanted)return blocked('TARGET_NOT_VISIBLE','Select a visible mission target.');
+  const label=wanted==='printed_fire_indicator'?'fire-indicator':searchTargetLabels[wanted];
   if(changedTarget(target,p))return blocked('TARGET_MOVED','Target moved after the action was planned.');
   if(!run.confirmed.includes(target.id))run.confirmed.push(target.id);
   if(photo&&!run.photographed.includes(target.id))run.photographed.push(target.id);
-  if(!run.findings.some(finding=>finding.objectId===target.id))run.findings.push({objectId:target.id,type:'printed_fire_indicator',position:{x:target.x,y:target.y},
+  if(!run.findings.some(finding=>finding.objectId===target.id))run.findings.push({objectId:target.id,type:wanted,position:{x:target.x,y:target.y,...(target.side?{side:target.side}:{})},
     evidence:photo?{type:'simulated_photo',photoId:`simulated-photo:${target.id}`}:{type:'observation'}});
-  return ok(photo?'Simulated fire-indicator photo recorded.':'Simulated fire-indicator observation recorded; no photo captured.',
+  return ok(photo?`Simulated ${label} photo recorded.`:`Simulated ${label} observation recorded; no photo captured.`,
     {simulated:true,objectId:target.id,x:target.x,y:target.y,evidenceType:photo?'simulated_photo':'observation',...(photo?{photoId:`simulated-photo:${target.id}`}:{})});
 }
 function openDoor(run,p,useTools){
@@ -80,7 +83,7 @@ const functions={
     if(!samePosition(robot,p.from))return blocked('POSE_CHANGED','Robot pose changed after the action was planned.');
     const [dx,dy]=headings[direction],to={x:robot.x+dx,y:robot.y+dy};
     if(!samePosition(to,p.to))return invalid('Move destination does not match its direction and distance.');
-    const obstacle=run.room.objects.find(o=>samePosition(o,to));
+    const obstacle=floorAt(run.room,to.x,to.y);
     const outside=!inside(run.room,to.x,to.y);
     if(outside||blocksMovement(obstacle)){
       return blocked(outside||obstacle.type==='wall'?'WALL_BLOCKED':obstacle.type==='door'?'DOOR_CLOSED':'OBSTACLE_BLOCKED',
@@ -154,16 +157,22 @@ const functions={
       {objectId:target.id,type:target.type,from,to:destination,elapsedSeconds});
   },
   report_findings(run,p){
-    const {coverage,partial}=findingCoverage(run);
+    const findings=findingParameters(run),{coverage,partial}=findingCoverage(run,findings);
     if(p.missionId!==(run.specification.savedMission?.id||null)||p.missionRevision!==run.missionRevision||p.recipient!=='supervisor'
-      ||!sameData(p.findings,findingParameters(run))||typeof p.partial!=='boolean'
+      ||!sameData(p.findings,findings)||typeof p.partial!=='boolean'
       ||p.coverage!==coverage||p.partial!==partial)return invalid('Report parameters must match captured findings and actual search coverage.');
-    if(!run.confirmed.length)return outcome('failed','NO_FINDINGS','No fire-indicator evidence captured.',{},true);
+    if(!run.confirmed.length)return outcome('failed','NO_FINDINGS','No mission evidence captured.',{},true);
     if(!samePosition(run.room.robot,run.specification.room.configuration.robot))
       return blocked('RETURN_REQUIRED','Return to the entry point before reporting completion.');
     run.phase=partial?'partial':'completed';
     let message=run.specification.simulationOptions.evidence==='photo'?'Reported simulated photographic evidence.':'Reported simulated observations; no photos captured.';
     message+=` At entry point (${run.room.robot.x}, ${run.room.robot.y}).`;
+    if(run.specification.simulationOptions.searchGoal==='all'){
+      const missing=targetTypes(run.specification.intent).filter(type=>!p.findings.some(f=>f.type===type));
+      if(missing.length)message+=` No evidence recorded for ${missing.map(type=>searchTargetLabels[type]).join(', ')}.`;
+    }
+    if(findings.some(f=>f.nearby))message+=findings.some(f=>!f.nearby.complete)
+      ?' Some nearby tiles remain unseen. See the surroundings report.':' Surroundings checked for each finding.';
     if(partial)message+=' Search ended with limited coverage; partial results.';
     if(partial&&run.scanCoverageLimited)message+=' Some smoke scan headings were unchecked.';
     if(partial&&run.skippedLockedDoors.length)message+=' Locked doors were skipped by mission policy.';
@@ -172,15 +181,25 @@ const functions={
     return ok(message,{confirmed:[...run.confirmed],photos:[...run.photographed],findings:structuredClone(p.findings),recipient:p.recipient,coverage:p.coverage,partial});
   },
   stop(run,p){
+    const wanted=targetTypes(run.specification.intent),label=wanted.map(type=>searchTargetLabels[type]).join(' or ');
+    const seen=run.observedObjects.filter(object=>isSearchTarget(run,object)&&!run.confirmed.includes(object.id));
+    const places=seen.map(o=>`(${o.x}, ${o.y})${o.side?' '+o.side+' wall':''}`).join(', ');
+    const missed=wanted.length>1?seen.map(o=>` Unreached ${searchTargetLabels[matchingTarget(run,o)]} at (${o.x}, ${o.y}).`).join(''):seen.length?` A ${label} was seen at ${places} but could not be reached.`:'';
     const terminal={
-      search_exhausted:['SEARCH_EXHAUSTED','Search exhausted reachable observed cells. No fire-indicator evidence found.'],
+      search_exhausted:['SEARCH_EXHAUSTED',seen.length?`Search exhausted reachable observed cells.${missed}`
+        :`Search exhausted reachable observed cells. No ${wanted.length===1&&wanted[0]==='printed_fire_indicator'?'fire-indicator':label} evidence found.`],
       pilot_stopped:['PILOT_STOPPED','AI stopped the search. Coverage is incomplete.'],
       scan_coverage_limited:['SCAN_COVERAGE_LIMITED','Search ended with unchecked smoke scan headings. No evidence found in scanned areas.'],
       locked_doors:['DOOR_LOCKED','Search blocked by locked doors. No target photo or completion claimed.'],
       skip_locked_doors:['DOOR_POLICY','Search blocked after skipping locked doors. No target photo or completion claimed.'],
       door_policy:['DOOR_POLICY','Search limited by mission policy with closed doors avoided. No completion claimed.'],
-      relocation_blocked:['RELOCATION_BLOCKED','An obstacle still blocks the route. No viable relocation or detour remains.'],
+      relocation_blocked:['RELOCATION_BLOCKED',`An obstacle still blocks the route. No viable relocation or detour remains.${missed||' Parts of the room were not searched.'}`],
     };
+    if(p.reason==='smoke_policy'&&smokeStopRequired(run)){
+      run.phase=run.confirmed.length?'partial':'stopped';
+      return {...ok('Smoke detected. Mission rule stopped the robot in place. Search incomplete.',
+        {phase:run.phase,confirmed:[...run.confirmed],photos:[...run.photographed],findings:findingParameters(run),partial:run.phase==='partial'}),code:'SMOKE_STOP'};
+    }
     if(!(p.reason==='return_blocked'&&run.returning&&run.confirmed.length)&&!['operator_requested','step_limit'].includes(p.reason)&&!Object.hasOwn(terminal,p.reason))return invalid('Unknown stop reason.');
     let code='OPERATOR_STOP',message='Operator stopped the simulation.';run.phase='stopped';
     if(p.reason==='return_blocked'&&run.returning&&run.confirmed.length){
@@ -205,10 +224,19 @@ export function executeSimulationAction(run,input){
     // Trusted, synchronous scenario hook: update live obstacles or return a fault.
     // The action still checks the resulting world immediately before any effect.
     const fault=run.beforeAction?.({request:structuredClone(request),world:run.room});
-    if(fault){
+    if(smokeStopRequired(run)&&!['observe','stop'].includes(request.function)){
+      response=outcome('blocked','SMOKE_POLICY','The mission requires stopping in smoke.');
+    }else if(fault){
       if(fault.then||!['blocked','failed'].includes(fault.status)||typeof fault.code!=='string'||typeof fault.message!=='string')throw new Error('Invalid synchronous simulation fault.');
       response=outcome(fault.status,fault.code,fault.message,structuredClone(fault.data||{}),fault.retryable===true);
     }else response=functions[request.function](run,request.parameters);
+    // Apply the visibility change between decisions, before the next perception.
+    if(run.phase==='running'&&run.room.smokeAfter===run.sequence+1&&!run.room.smoke){
+      run.room.smoke=true;
+      run.lastWorldChanges.push({type:'smoke',action:run.sequence+1,status:'applied',reason:'Smoke appeared after this action. Visibility is now one tile.'});
+      run.routeChoice=null;
+      run.clearing.plan=null;
+    }
   }catch(error){response=outcome('failed','EXECUTOR_ERROR',`Simulation executor failed: ${error.message}`);}
   return {schemaVersion:actionProtocolVersion,requestId:request.id,mode:'simulation',...response,poseBefore:before,poseAfter:{...run.room.robot},phaseAfter:run.phase};
 }

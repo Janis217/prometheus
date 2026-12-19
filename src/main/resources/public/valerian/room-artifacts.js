@@ -1,28 +1,28 @@
-import {createRoom,inside,wallSlot} from './room-simulation.js?v=route-9';
-import {actionProtocolVersion} from './simulation-actions.js?v=kit-8';
-import {directionNames,isRoomObjectType,obstacleMoves,requiresWallSlot,validateObstacleOutcomes} from './room-world.js?v=kit-8';
+import {createRoom,inside} from './room-simulation.js?v=nearby-17';
+import {actionProtocolVersion,findingParameters} from './simulation-actions.js?v=nearby-17';
+import {variableTypes,directionNames,isRoomObjectType,obstacleMoves,windowSide,validateSightRange,onFloor,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-17';
 
 export const scenarioLimit=65536;
 
 // Reconstruct known fields instead of trusting imported dimensions, flags or extra properties.
 export function validatedRoom(input){
   if(!input||input.schemaVersion!==1)throw new Error('Unsupported room schema.');
-  const room=createRoom(input.shape);
+  const room=createRoom(input.shape,input);
   if(input.width!==room.width||input.height!==room.height)throw new Error('Room dimensions do not match the template.');
   if(!Number.isSafeInteger(input.revision)||input.revision<0||input.revision>1000000)throw new Error('Invalid room revision.');
   if(typeof input.smoke!=='boolean')throw new Error('Smoke must be enabled or disabled.');
+  validateSmokeSchedule(input);validateSightRange(input);
   const robot=input.robot;
   if(!robot||!inside(room,robot.x,robot.y)||!Number.isInteger(robot.heading)||robot.heading<0||robot.heading>3)
     throw new Error('Invalid robot starting position or direction.');
-  if(!Array.isArray(input.objects)||input.objects.length>room.width*room.height)throw new Error('Invalid room objects.');
+  if(!Array.isArray(input.objects)||input.objects.length>5*room.width*room.height)throw new Error('Invalid room objects.');
   const ids=new Set(),slots=new Set([`${robot.x},${robot.y}`]);
   for(const item of input.objects){
     if(!item||!isRoomObjectType(item.type)||!inside(room,item.x,item.y))throw new Error('Invalid room object or position.');
     if(typeof item.id!=='string'||!/^object-[1-9][0-9]{0,6}$/.test(item.id)||Number(item.id.slice(7))>input.revision||ids.has(item.id))
       throw new Error('Object IDs must be unique and match the room revision.');
     const slot=`${item.x},${item.y}`;
-    if(slots.has(slot))throw new Error('Objects and robot start must occupy different slots.');
-    if(requiresWallSlot(item.type)&&!wallSlot(room,item.x,item.y))throw new Error('Windows need wall slots.');
+    if(onFloor(item)&&slots.has(slot))throw new Error('Objects and robot start must occupy different slots.');
     const object={id:item.id,type:item.type,x:item.x,y:item.y};
     if(item.type==='random_obstacle')object.outcomes=validateObstacleOutcomes(item.outcomes);
     if(item.type==='door'){
@@ -41,25 +41,33 @@ export function validatedRoom(input){
         object.toolsCanOpen=item.toolsCanOpen;
       }
     }
-    room.objects.push(object);ids.add(item.id);slots.add(slot);
+    room.objects.push(object);ids.add(item.id);if(onFloor(item))slots.add(slot);
   }
+  const edges=new Set();
   for(const [index,item] of input.objects.entries()){
+    if(item.type==='window'){
+      const side=windowSide(room,item.x,item.y,item.side),edge=`${item.x},${item.y},${side}`;
+      if(edges.has(edge))throw new Error('Only one window fits on each wall segment.');
+      edges.add(edge);room.objects[index].side=side;
+    }
     if(!Object.hasOwn(item,'candidatePositions'))continue;
     const positions=item.candidatePositions;
-    if(item.type!=='fire_picture'||!Array.isArray(positions)||positions.length<2||positions.length>room.width*room.height)
-      throw new Error('A fire picture needs at least two candidate positions.');
+    if(!variableTypes.includes(item.type)||!Array.isArray(positions)||positions.length<2||positions.length>room.width*room.height)
+      throw new Error('A variable object needs at least two candidate positions.');
     const anchor=`${item.x},${item.y}`, seen=new Set();
     room.objects[index].candidatePositions=positions.map(position=>{
-      if(!position||!inside(room,position.x,position.y))throw new Error('Keep fire picture candidates inside the room.');
+      if(!position||!inside(room,position.x,position.y))throw new Error('Keep candidate positions inside the room.');
       const slot=`${position.x},${position.y}`;
-      if(seen.has(slot)||(slot!==anchor&&slots.has(slot)))throw new Error('Fire picture candidates must be distinct and on free slots.');
+      if(seen.has(slot)||(slot!==anchor&&slots.has(slot)))throw new Error('Candidate positions must be distinct and on free slots.');
       seen.add(slot);slots.add(slot);
       return {x:position.x,y:position.y};
     });
-    if(!seen.has(anchor))throw new Error('Include the fire picture’s original slot among its candidates.');
+    if(!seen.has(anchor))throw new Error('Include the object’s original slot among its candidates.');
   }
   const moves=obstacleMoves(room,input.obstacleMoves);
   return {...room,revision:input.revision,smoke:input.smoke,robot:{x:robot.x,y:robot.y,heading:robot.heading},
+    ...(input.sightRange===undefined?{}:{sightRange:input.sightRange}),
+    ...(input.smokeAfter===undefined?{}:{smokeAfter:input.smokeAfter}),
     ...(moves.length?{obstacleMoves:moves}:{})};
 }
 
@@ -106,6 +114,8 @@ export function runDocument(run,{paused=false}={}){
       elapsedSeconds:run.elapsedSeconds,visitedCells:run.visited.length,observedCells:run.known.length,
       scannedHeadings:Object.values(run.scanned).reduce((total,headings)=>total+headings.length,0),
       replanCount:decisions.filter(event=>event.decision.replan).length,photos:[...run.photographed],findings:[...run.confirmed],
+      ...(run.specification.intent?.nearbyRadius?{findingDetails:findingParameters(run)}:{}),
+      ...(run.clearing?.history.length?{movedObjects:structuredClone(run.clearing.history)}:{}),
       ...(run.skippedLockedDoors?.length?{skippedLockedDoorIds:[...run.skippedLockedDoors]}:{})},
     events:structuredClone(run.events)};
 }

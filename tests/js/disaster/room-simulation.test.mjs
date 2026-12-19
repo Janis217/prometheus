@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRoom,place,inside,visibleCells,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from '../../../src/main/resources/public/valerian/room-simulation.js';
+import {createRoom,place,inside,visibleCells,startSimulation,act,robotMapSnapshot,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice} from '../../../src/main/resources/public/valerian/room-simulation.js';
+import {announcePlan} from '../../../src/main/resources/public/valerian/room-simulation.js';
+import {pilotThought} from '../../../src/main/resources/public/valerian/robot-thinking.js';
 import {doorToolKitId} from '../../../src/main/resources/public/valerian/simulation-actions.js';
 const specification={task:'inspect_room_for_printed_fire_indicator',specificationStatus:'reviewable',missionRevision:2};
 
@@ -252,7 +254,7 @@ test('smoke search finds a target behind the start and terminates when a locked 
   for(let i=0;i<512&&run.phase==='running';i++)stepSimulation(run);
   assert.equal(run.phase,'completed');
   const blocked=createRoom();blocked.smoke=true;
-  place(blocked,'door',1,0,{locked:true});place(blocked,'table',0,1);place(blocked,'fire_picture',5,0);
+  place(blocked,'door',1,0,{locked:true});place(blocked,'wall',0,1);place(blocked,'fire_picture',5,0);
   const enclosed=startSimulation(blocked,specification);
   for(let i=0;i<512&&enclosed.phase==='running';i++)stepSimulation(enclosed);
   assert.equal(enclosed.phase,'blocked');
@@ -376,8 +378,12 @@ test('immovable obstacles and unconfirmed repeated failures lead to bounded bloc
     if(type==='cabinet')run.known.push('1,1');
     const failure=stepSimulation(run);
     assert.equal(failure.response.code,type==='cabinet'?'OBSTACLE_IMMOVABLE':'DESTINATION_OCCUPIED');
-    const stopped=stepSimulation(run);
+    // A failed spot leads to the remaining untried spots, never to a repeat.
+    while(run.phase==='running'&&run.events.length<8)stepSimulation(run);
+    const stopped=run.events.at(-1);
     assert.equal(stopped.response.code,'RELOCATION_BLOCKED');
+    const attempts=run.events.filter(e=>e.action==='relocate_obstacle').map(e=>JSON.stringify(e.call.parameters));
+    assert.equal(new Set(attempts).size,attempts.length);
     assert.equal(stopped.decision.replan.feedback,failure.response.code);
     assert.equal(run.phase,'blocked');
     assert.deepEqual(run.room.objects,room.objects);
@@ -727,4 +733,207 @@ test('TestRoom1 run 6 revisits the chair after exploring the other wing and retu
     assert.deepEqual(run.photographed,[room.objects[16].id]);
     assert.deepEqual([run.room.robot.x,run.room.robot.y],[0,0]);
   }
+});
+
+function drawn(rows){
+  const types={'#':'wall',c:'chair',t:'table',K:'cabinet',F:'fire_picture',D:'door'},room=createRoom('rectangle');
+  rows.forEach((row,y)=>[...row].forEach((symbol,x)=>{if(types[symbol])place(room,types[symbol],x,y);}));
+  return room;
+}
+function play(run,pilot,limit=200){
+  for(let i=0;i<limit&&run.phase==='running';i++){
+    if(pilot)applyPilotChoice(run,simulationPilotTurn(run).candidates[0]);else stepSimulation(run);
+  }
+  return run;
+}
+test('both pilots plan several furniture moves, remember them and return with evidence',()=>{
+  const rooms={
+    doorway:[['...#....','...#....','...c...F','...#....','...#....'],2],
+    twoDoorways:[['...#.#..','...#.#..','...c.c.F','...#.#..','...#.#..'],4],
+    wall:[['...c....','...c....','...c...F','...c....','...c....'],2],
+    walledIn:[['.c......','cc......','cc......','........','.......F'],2],
+  };
+  for(const [name,[rows,moves]] of Object.entries(rooms))for(const pilot of [false,true]){
+    const run=play(startSimulation(drawn(rows),specification,{random:()=>0.5}),pilot);
+    assert.equal(run.phase,'completed',name);
+    assert.equal(run.clearing.history.length,moves,name);
+    assert.equal(run.events.filter(e=>e.action==='relocate_obstacle'&&!e.success).length,0,name);
+    assert.deepEqual([run.room.robot.x,run.room.robot.y],[0,0]);
+    const planned=run.events.find(e=>e.decision?.selected?.clearing)?.decision.selected.clearing;
+    assert.ok(planned.moves.length>=1,name);
+  }
+});
+
+test('the robot pushes a cabinet into a space it cannot see only as a last resort',()=>{
+  const run=play(startSimulation(drawn(['.K......','K.......','........','........','.......F']),specification,{random:()=>0.5}),false);
+  assert.equal(run.phase,'completed');
+  assert.ok(run.clearing.history.length<=2);
+});
+
+test('a seen but unreachable target is reported instead of an all-clear',()=>{
+  const run=play(startSimulation(drawn(['...cc...','...cc...','...cc..F','...cc...','...cc...']),specification),false);
+  const last=run.events.at(-1).response;
+  assert.equal(last.code,'RELOCATION_BLOCKED');
+  assert.match(last.message,/fire picture was seen at \(7, 2\) but could not be reached/);
+});
+
+test('missions can look for other recognisable objects',()=>{
+  const room=drawn(['........','.....F..','........','....c...','........']);
+  const run=play(startSimulation(room,{...specification,intent:{target:'chair'}}),true);
+  assert.equal(run.phase,'completed');
+  assert.deepEqual(run.findings.map(finding=>finding.type),['chair']);
+});
+
+test('operator instructions give the model real directions and end once the map is complete',()=>{
+  // Walls split the room, so every part has to be entered to see it.
+  const room=drawn(['...#....','.#.#.##.','.#...#..','.####.#.','........']);
+  const run=startSimulation(room,{...specification,intent:{instructions:'Always follow the left wall.'}});
+  act(run,'observe');
+  let asked=0,again=0,walked=0;
+  for(let i=0;i<200&&run.phase==='running';i++){
+    const {candidates,observation}=simulationPilotTurn(run);
+    assert.equal(observation.instructions,'Always follow the left wall.');
+    let choice=candidates[0];
+    if(candidates.length>1){
+      asked++;
+      choice=['left','ahead','right','back'].map(side=>candidates.find(c=>c.option?.direction===side)).find(Boolean);
+      assert.ok(choice);
+      assert.ok(candidates.every(c=>c.option.tile==='unknown'||!c.option.visited));
+    }
+    const visited=new Set(run.visited),event=applyPilotChoice(run,choice);
+    assert.ok(event.success,event.response.message);
+    if(event.action==='move'){walked++;if(visited.has(`${event.pose.x},${event.pose.y}`))again++;}
+  }
+  assert.ok(asked>0);
+  assert.equal(run.phase,'not_found');
+  assert.equal(run.events.at(-1).response.code,'SEARCH_EXHAUSTED');
+  assert.equal(run.known.length,40);
+  assert.ok(again<walked/2,`${again} of ${walked} moves repeat a tile`);
+});
+
+test('moved furniture stays on the map at its new spot, even when the robot cannot see it there',()=>{
+  // In smoke the camera only reaches the next tile, so the pushed chair leaves the view at once.
+  const room=drawn(['.c......','........','........','........','.......F']);
+  room.smoke=true;
+  const run=startSimulation(room,specification,{random:()=>0.5});
+  act(run,'observe');
+  const chair=run.observedObjects.find(object=>object.type==='chair');
+  const event=act(run,'relocate_obstacle',chair.id,'operator',{destination:{x:2,y:0}});
+  assert.ok(event.success,event.response.message);
+  assert.ok(!event.perceptionAfter.visible.includes('2,0'));
+  const remembered=run.observedObjects.filter(object=>object.id===chair.id);
+  assert.deepEqual(remembered.map(({x,y,type})=>({x,y,type})),[{x:2,y:0,type:'chair'}]);
+  assert.ok(run.known.includes('2,0'));
+  assert.equal(robotMapSnapshot(run).cells.find(cell=>cell.x===2&&cell.y===0).symbol,'chair');
+});
+
+test('the remembered position of every moved object matches the room throughout a run',()=>{
+  for(const smoke of [false,true])for(const rows of [['...#....','...#....','...c...F','...#....','...#....'],
+    ['.K......','K.......','........','........','.......F'],['.c......','cc......','cc......','........','.......F']]){
+    const room=drawn(rows);room.smoke=smoke;
+    const run=startSimulation(room,specification,{random:()=>0.5});
+    for(let i=0;i<200&&run.phase==='running';i++){
+      stepSimulation(run);
+      for(const {objectId} of run.clearing.history){
+        const actual=run.room.objects.find(object=>object.id===objectId),known=run.observedObjects.find(object=>object.id===objectId);
+        assert.deepEqual([known?.x,known?.y],[actual.x,actual.y]);
+      }
+    }
+  }
+});
+
+const leftWall={...specification,intent:{instructions:'Keep a wall on the left: at each tile take the first possible direction in the order left, ahead, right, back.'}};
+// A scripted stand-in for the model that follows the rule strictly.
+function followLeft(run,limit=200){
+  const poses=[];
+  for(let i=0;i<limit&&run.phase==='running';i++){
+    const {candidates}=simulationPilotTurn(run);
+    const choice=['left','ahead','right','back'].map(side=>candidates.find(c=>c.option?.direction===side)).find(Boolean)??candidates[0];
+    applyPilotChoice(run,choice);
+    const {x,y,heading}=run.room.robot;poses.push(`${x},${y},${heading},${run.clearing.history.length},${run.known.length},${run.visited.length}`);
+  }
+  return poses;
+}
+test('a wall-following robot moves furniture out of its way instead of circling in a pocket',()=>{
+  const rooms={
+    // Three free tiles in the corner, closed off by a wall and two bins.
+    corner:['..b.....','.b......','#.......','........','.......F'],
+    aisle:['...b....','...b....','####....','........','.......F'],
+    cornerWall:['.b......','.#......','b.......','........','.......F'],
+  };
+  for(const [name,rows] of Object.entries(rooms)){
+    const room=createRoom('rectangle'),types={'#':'wall',b:'bin',F:'fire_picture'};
+    rows.forEach((row,y)=>[...row].forEach((symbol,x)=>{if(types[symbol])place(room,types[symbol],x,y);}));
+    const run=startSimulation(room,leftWall,{random:()=>0.5});act(run,'observe');
+    const poses=followLeft(run);
+    assert.equal(run.phase,'completed',name);
+    assert.ok(run.clearing.history.length>=1,name);
+    const seen={};for(const pose of poses)seen[pose]=(seen[pose]??0)+1;
+    assert.ok(Math.max(...Object.values(seen))<=2,`${name} repeats a pose`);
+  }
+});
+
+test('a cabinet that proves too heavy counts as a wall, and the robot clears the other passage',()=>{
+  const room=drawn(['...K....','...#....','...#....','...#....','...K...F']);
+  // The first cabinet the robot tries does not move, the other one does.
+  let run;
+  run=startSimulation(room,leftWall,{random:()=>run?.immovableObstacles.length?0.5:0});
+  act(run,'observe');followLeft(run);
+  assert.equal(run.phase,'completed');
+  assert.equal(run.immovableObstacles.length,1);
+  assert.equal(run.events.filter(event=>event.action==='relocate_obstacle'&&event.targetId===run.immovableObstacles[0]).length,1);
+});
+
+test('wall following in a fully explored room without a target still ends',()=>{
+  const room=createRoom('rectangle');for(const [x,y] of [[3,0],[5,2],[2,3]])place(room,'bin',x,y);
+  const run=startSimulation(room,leftWall,{random:()=>0.5});act(run,'observe');followLeft(run,400);
+  assert.equal(run.phase,'not_found');
+  assert.ok(run.autonomousSteps<150,`${run.autonomousSteps} steps`);
+});
+
+test('a wall-following robot leaves furniture alone when its map shows nothing new behind it',()=>{
+  // The bins stand in open floor that the robot sees from all sides; only the far room is unexplored.
+  const room=drawn(['........','........','####.###','........','.......F']);
+  for(const [x,y] of [[2,0],[5,1]])place(room,'bin',x,y);
+  const run=startSimulation(room,leftWall,{random:()=>0.5});act(run,'observe');followLeft(run);
+  assert.equal(run.phase,'completed');
+  assert.equal(run.clearing.history.length,0);
+});
+
+test('after a dead end the robot takes the direct way to the next unexplored place',()=>{
+  const room=drawn(['....####','.##.....','.##.###.','......#.','#####.#F']);
+  const run=startSimulation(room,leftWall,{random:()=>0.5});act(run,'observe');
+  const visits={};
+  for(let i=0;i<200&&run.phase==='running'&&!run.confirmed.length;i++){
+    const {candidates}=simulationPilotTurn(run);
+    const choice=['left','ahead','right','back'].map(side=>candidates.find(c=>c.option?.direction===side)).find(Boolean)??candidates[0];
+    const event=applyPilotChoice(run,choice);
+    if(event.action==='move'){const tile=`${event.pose.x},${event.pose.y}`;visits[tile]=(visits[tile]??0)+1;}
+  }
+  assert.equal(run.confirmed.length,1);
+  assert.ok(Math.max(...Object.values(visits))<=2);
+});
+
+test('every move and push is on the map before it happens, with a readable thought',()=>{
+  for(const spec of [specification,leftWall])for(const rows of [['..b.....','.b......','#.......','........','.......F'],['...c....','...c....','...c...F','...c....','...c....']]){
+    const run=startSimulation(drawn(rows.map(row=>row.replaceAll('b','c'))),spec,{random:()=>0.5});act(run,'observe');
+    let moves=0,pushes=0;
+    for(let i=0;i<200&&run.phase==='running';i++){
+      const input=simulationPilotTurn(run),choice=input.candidates[0];announcePlan(run,choice);
+      const map=robotMapSnapshot(run),thought=pilotThought(run,input,0);
+      assert.ok(thought.goal&&thought.next&&thought.situation,JSON.stringify(thought));
+      assert.ok(!/undefined|null|NaN/.test([thought.goal,thought.next,thought.situation].join()),thought.goal+thought.next);
+      const event=applyPilotChoice(run,choice);
+      if(event.action==='move'){moves++;assert.deepEqual([map.path[1]?.x,map.path[1]?.y],[event.pose.x,event.pose.y]);}
+      if(event.action==='relocate_obstacle'){pushes++;assert.deepEqual(map.pushes[0].to,event.call.parameters.destination);}
+    }
+    assert.equal(run.phase,'completed');assert.ok(moves>5&&pushes>0);
+  }
+});
+
+test('thinking twice about the same moment, as after a pause, does not count as a circle',()=>{
+  const run=startSimulation(drawn(['...#....','.#.#.##.','.#...#..','.####.#.','........']),leftWall,{random:()=>0.5});act(run,'observe');
+  const first=simulationPilotTurn(run);
+  assert.deepEqual(simulationPilotTurn(run).candidates,first.candidates);
+  assert.equal(run.pilotMemory.detour,false);
 });

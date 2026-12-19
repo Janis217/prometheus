@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 test.beforeEach(async({page,context})=>{
   await context.route('**/valerian/**',async route=>{
     const name=new URL(route.request().url()).pathname.split('/').pop();
-    const allowed=['room-icons.js','robot-map.js','robot-map.css','rooms.html','room-library.css','room-library-page.js','room-library.js','room-workspace.js','room-artifacts.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','task-specification.js'];
+    const allowed=['room-icons.js','robot-map.js','robot-map.css','rooms.html','room-library.css','room-library-page.js','room-library.js','room-workspace.js','room-artifacts.js','room-simulation.js','clearing-planner.js','robot-thinking.js','room-world.js','simulation-actions.js','simulation-action-executor.js','task-specification.js'];
     if(!allowed.includes(name))return route.continue();
     await route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
   });
@@ -46,7 +46,9 @@ test('build two named rooms without a mission and restore all state after reload
   await item(page,'door-state').selectOption('open');await expect(item(page,'door-tools')).toBeHidden();
   await slot(page,2,0).click();
   await item(page,'door-state').selectOption('random');await slot(page,3,1).click();
-  for(const [tool,x,y] of [['window',3,0],['picture',4,0],['fire_picture',5,0],['chair',2,2],['table',3,2],['fire_picture',1,2],['picture',1,3],['bin',3,4],['cabinet',3,5]]){
+  await item(page,'tool').selectOption('window');
+  await page.getByRole('button',{name:'Add window on north wall at (3, 0)'}).click();
+  for(const [tool,x,y] of [['picture',4,0],['fire_picture',5,0],['chair',2,2],['table',3,2],['fire_picture',1,2],['picture',1,3],['bin',3,4],['cabinet',3,5]]){
     await item(page,'tool').selectOption(tool);await slot(page,x,y).click();
   }
   await item(page,'tool').selectOption('random_obstacle');
@@ -140,4 +142,38 @@ test('full browser storage reports failure and retains the working layout',async
   await page.locator('#save-room').click();await expect(page.locator('#library-status')).toContainText('could not be saved');
   await expect(item(page,'shape')).toHaveValue('l_shaped');await expect(page.locator('#room-name')).toHaveValue('Keep this');
   await expect(page.locator('#room-identity')).toHaveText('Unsaved room');
+});
+
+test('custom room keeps wall windows independent of objects and randomized positions',async({page})=>{
+  const tool=item(page,'tool');
+  const edge=(action,side,x,y)=>page.getByRole('button',{name:`${action} window on ${side} wall at (${x}, ${y})`});
+  await item(page,'shape').selectOption('custom');
+  for(const [name,value] of [['width','9'],['height','4'],['sight-range','3']]){
+    await item(page,name).fill(value);await item(page,name).press('Tab');
+  }
+  await tool.selectOption('wall');await slot(page,4,2).click();
+  await tool.selectOption('window');
+  await expect(slot(page,3,2)).toBeDisabled();
+  await edge('Add','east',3,2).click();
+  await edge('Add','north',0,0).click();await edge('Add','west',0,0).click();
+  await tool.selectOption('extinguisher');await slot(page,3,2).click();
+  await item(page,'fire-candidates').locator('summary').click();
+  await item(page,'candidate-picture').selectOption({label:'Fire extinguisher (3, 2)'});
+  await item(page,'candidate-x').fill('7');await item(page,'candidate-y').fill('1');
+  await item(page,'candidate-add').click();
+  await page.locator('#room-name').fill('Variable layout');await page.locator('#save-room').click();
+  await expect(page.locator('#library-status')).toContainText('Saved Variable layout');
+  await page.reload();await page.locator('#saved-rooms').selectOption({index:1});await page.locator('#open-room').click();
+  await expect(item(page,'width')).toHaveValue('9');await expect(item(page,'height')).toHaveValue('4');
+  await expect(item(page,'sight-range')).toHaveValue('3');
+  await expect(slot(page,7,1)).toHaveAttribute('data-icon','extinguisher_candidate');
+  await expect(slot(page,3,2).locator('[data-window="east"]')).toBeVisible();
+  await expect(slot(page,0,0).locator('[data-window]')).toHaveCount(2);
+  await tool.selectOption('erase');await edge('Remove','west',0,0).click();
+  await expect(slot(page,0,0).locator('[data-window]')).toHaveCount(1);
+  await slot(page,4,2).click();
+  await expect(slot(page,3,2).locator('[data-window]')).toHaveCount(0);
+  await expect(slot(page,3,2)).toHaveAttribute('data-icon','extinguisher_candidate');
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

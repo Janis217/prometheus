@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Simulation · Valerian</title><link rel="stylesheet" href="mission-flow.css?v=kit-8"><link rel="stylesheet" href="robot-map.css?v=kit-8">
+  <title>Simulation · Valerian</title><link rel="stylesheet" href="mission-flow.css?v=nearby-17"><link rel="stylesheet" href="robot-map.css?v=nearby-17">
+  <link rel="stylesheet" href="robot-thinking.css?v=nearby-17">
 </head>
 <body>
   <header class="app-header"><a class="brand" href="./"><span class="brand-mark"></span>Valerian</a><span class="header-label">Simulation</span></header>
@@ -18,6 +19,7 @@
           </div>
           <div id="map-legend"></div>
           <p id="pose" class="scene-caption"></p>
+          <p id="next-step" class="scene-caption" aria-live="off"></p>
           <div class="actions"><button class="primary" id="start" type="button">Start</button><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop</button></div>
           <div id="tool-controls" class="actions" hidden><label>Nearby locked door <select id="tool-door"></select></label><button id="use-door-tools" type="button">Use door tools</button></div>
           <div id="relocation-controls" class="actions" hidden>
@@ -28,12 +30,23 @@
         </section>
         <section class="panel"><h2 class="output-title">Step-by-step output</h2><p id="empty-output" class="empty-output">Press Start to begin.</p><ol id="timeline" class="timeline" aria-label="Simulation steps"></ol><button id="export-run" type="button" hidden>Export run report</button></section>
       </div>
+      <section id="surroundings" class="panel" aria-labelledby="nearby-title" hidden>
+        <h2 id="nearby-title">Surroundings by finding</h2>
+        <p id="nearby-description"></p>
+        <div id="nearby-findings"></div>
+      </section>
     </div>
     <p id="player-status" class="player-status" role="status" aria-live="polite">Loading simulation player…</p><button id="reload-mission" type="button" hidden>Reload mission</button>
+    <section class="panel thinking" id="thinking-panel" aria-labelledby="thinking-title" hidden>
+    <header><div><h2 id="thinking-title">Robot thinking</h2><p id="thinking-mission" class="muted"></p></div><button id="save-thinking" type="button" hidden>Save report</button></header>
+    <p id="thinking-status" role="status">Press Start to begin.</p>
+    <section id="thinking-now" aria-label="Current thought" hidden></section>
+    <ol id="thinking-log" aria-label="All thoughts"></ol>
+    </section>
     <noscript><p>Enable JavaScript for this site to open the simulation.</p></noscript>
   </main>
   <script type="module">
-    import('./simulation-player.js?v=route-9').catch(() => {
+    import('./simulation-player.js?v=nearby-17').catch(() => {
       document.getElementById('player-status').textContent =
         'The simulation scripts could not load. Reload this tab to retry.';
       const reload = document.getElementById('reload-mission');

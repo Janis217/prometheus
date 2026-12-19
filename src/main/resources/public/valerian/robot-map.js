@@ -1,13 +1,13 @@
-import {roomIcon,drawRoomIcon,doorLegend,iconMarkup} from './room-icons.js?v=kit-8';
-import {inside,directionNames} from './room-world.js?v=kit-8';
+import {roomIcon,drawRoomIcon,drawWindows,doorLegend,iconMarkup} from './room-icons.js?v=nearby-17';
+import {inside,directionNames,onFloor,windowsAt} from './room-world.js?v=nearby-17';
 
 const slot=({x,y})=>`${x},${y}`;
 
 // Whitelist memory fields. The projection never receives the world or an action log.
-export function projectMap({width,height,shape,pose,start,visible,known,visited,observedObjects,path=[]}){
+export function projectMap({width,height,shape,pose,start,visible,known,visited,observedObjects,path=[],pushes=[]}){
   if(!visible)return null;
   const outline={width,height,shape},seen=new Set(visible),mapped=new Set(known),walked=new Set(visited);
-  const objects=new Map(observedObjects.map(o=>[slot(o),o]));
+  const objects=new Map(observedObjects.filter(onFloor).map(o=>[slot(o),o]));
   const cells=[],bySlot=new Map();
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
     const id=slot({x,y});
@@ -15,13 +15,14 @@ export function projectMap({width,height,shape,pose,start,visible,known,visited,
     const state=seen.has(id)?'visible':mapped.has(id)?'remembered':'unknown';
     const robot=id===slot(pose),entry=id===slot(start),visited=walked.has(id);
     const object=state==='unknown'?null:objects.get(id);
+    const windows=state==='unknown'?[]:windowsAt({objects:observedObjects},x,y).map(o=>o.side);
     const door=object?.type==='door';
     const symbol=roomIcon(object);
     const name=door?(object.open?'open door':object.locked?'locked door':'closed door'):
       symbol?object.type.replaceAll('_',' '):'';
-    const label=[`(${x}, ${y})`,state,name,visited&&'visited',entry&&'entry',
+    const label=[`(${x}, ${y})`,state,name,...windows.map(side=>side+" wall window"),visited&&'visited',entry&&'entry',
       robot&&`robot facing ${directionNames[pose.heading]}`].filter(Boolean).join(', ');
-    const cell={x,y,state,label,symbol,heading:robot?pose.heading:null,entry,visited,robot};
+    const cell={x,y,state,label,symbol,...(windows.length?{windows}:{}),heading:robot?pose.heading:null,entry,visited,robot};
     cells.push(cell);bySlot.set(id,cell);
   }
   const route=[];
@@ -31,7 +32,10 @@ export function projectMap({width,height,shape,pose,start,visible,known,visited,
       (previous&&Math.abs(previous.x-tile.x)+Math.abs(previous.y-tile.y)!==1))break;
     route.push(tile);
   }
-  return {width,height,cells,path:route.length>1?route:[],mapped:mapped.size,total:bySlot.size,visited:walked.size};
+  // Planned furniture moves, as far as both tiles are on the robot's own map.
+  const moves=pushes.map(({from,to})=>({from:bySlot.get(slot(from)),to:bySlot.get(slot(to))}))
+    .filter(({from,to})=>from&&to&&from.state!=='unknown').map(({from,to})=>({from:{x:from.x,y:from.y},to:{x:to.x,y:to.y}}));
+  return {width,height,cells,path:route.length>1?route:[],...(moves.length?{pushes:moves}:{}),mapped:mapped.size,total:bySlot.size,visited:walked.size};
 }
 
 export function renderRobotMap(root,map){
@@ -55,7 +59,7 @@ export function renderRobotMap(root,map){
     if(tile.robot)cell.classList.add('at-robot');
     if(tile.visited)cell.classList.add('visited');
     if(tile.entry)cell.classList.add('entry');
-    drawRoomIcon(cell,tile.symbol,tile.heading);
+    drawRoomIcon(cell,tile.symbol,tile.heading);drawWindows(cell,tile.windows??[]);
   }
   if(map.path.length){
     const ns='http://www.w3.org/2000/svg';
@@ -67,6 +71,18 @@ export function renderRobotMap(root,map){
     line.setAttribute('points',map.path.map(c=>`${c.x+.5},${c.y+.5}`).join(' '));
     svg.append(line);grid.append(svg);
   }
+  if(map.pushes){
+    const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox',`0 0 ${map.width} ${map.height}`);svg.setAttribute('preserveAspectRatio','none');
+    svg.setAttribute('class','planned-pushes');svg.setAttribute('role','img');
+    svg.setAttribute('aria-label','Planned furniture moves '+map.pushes.map(({from,to})=>`${slot(from)} → ${slot(to)}`).join(', '));
+    for(const {from,to} of map.pushes){
+      const dx=to.x-from.x,dy=to.y-from.y,x=to.x+.5,y=to.y+.5,arrow=document.createElementNS(ns,'path');
+      arrow.setAttribute('d',`M${from.x+.5+dx*.35} ${from.y+.5+dy*.35}L${x} ${y}M${x-dx*.18-dy*.14} ${y-dy*.18-dx*.14}L${x} ${y}L${x-dx*.18+dy*.14} ${y-dy*.18+dx*.14}`);
+      svg.append(arrow);
+    }
+    grid.append(svg);
+  }
   const counts=document.createElement('p');
   counts.className='robot-map-counts';
   counts.textContent=`${map.mapped} of ${map.total} mapped · ${map.visited} visited`;
@@ -76,6 +92,6 @@ export function renderRobotMap(root,map){
 export const mapLegend=`<div class="robot-map-key">
   <span><i class="live-view"></i>In sight</span><span><i class="memory-view"></i>Remembered</span>
   <span><i class="unknown-view"></i>Unknown</span><span>★ Entry</span><span>● Visited</span>
-  <span><i class="route-key"></i>Planned route</span>
+  <span><i class="route-key"></i>Planned route</span><span><i class="push-key"></i>Planned push</span>
   ${doorLegend}<span><span style="width:29px">${iconMarkup('fire_picture')}</span>Fire image</span>
 </div>`;

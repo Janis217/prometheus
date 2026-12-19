@@ -1,8 +1,9 @@
+import { targetNames } from './simulation-actions.js?v=nearby-17';
 import { missionText, executionText, eventText, supportedDemo } from './mission-presentation.js';
 import { mountMissionWizard } from './mission-wizard.js';
-import { mountMissionChat } from './mission-chat.js?v=kit-8';
-import { taskSpecification, taskSpecificationText } from './task-specification.js?v=kit-8';
-import { renderRoomPreview } from './mission-rooms.js?v=kit-8';
+import { mountMissionChat } from './mission-chat.js?v=nearby-17';
+import { taskSpecification, taskSpecificationText } from './task-specification.js?v=nearby-17';
+import { renderRoomPreview } from './mission-rooms.js?v=nearby-17';
 
 // Credentials stay in the password field only; never in storage, URLs or technical details.
 export function mountMissionReview(root, getScope, {createNew,openSaved,separateSimulation=false} = {}) {
@@ -113,7 +114,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('mission-run-external').disabled=busy||!canRun;
     const sameTab=find('mission-run-same-tab');
     sameTab.hidden=!canRun||busy||!separateSimulation;
-    if(canRun) sameTab.href=`simulation.html?mission=${encodeURIComponent(getScope().agentId)}&v=kit-8`;
+    if(canRun) sameTab.href=`simulation.html?mission=${encodeURIComponent(getScope().agentId)}&v=nearby-17`;
   }
   function render() {
     const m = mission();
@@ -122,9 +123,9 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     token.disabled = !credentialRequired();
     find('mission-agent-identity').textContent = getScope().agentId ? `Mission instance: ${getScope().agentId}` : '';
     find('mission-supervisor-review').hidden=m?.simulationOnly===true;
-    find('mission-readable-summary').textContent = m?.simulationOnly===true
-      ? `${m.objective} · Browser simulation · Revision ${m.revision}` : m ? missionText(m) : 'Load the current mission to begin.';
     const saved=snapshot?.savedMission;
+    find('mission-readable-summary').textContent = m?.simulationOnly===true
+      ? `Find ${targetNames(saved?.intent)} · Browser simulation · Revision ${m.revision}` : m ? missionText(m) : 'Load the current mission to begin.';
     find('saved-mission-summary').textContent=saved?`Saved mission: ${saved.name} · task revision ${m.revision} · room ${saved.room.name}, revision ${saved.room.revision}${saved.configuredRevision!==m.revision?' · task changed since this room was selected; review and save the task again.':''}`:'';
     let specification;
     try{
@@ -279,7 +280,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
   find('mission-edit').onclick=()=>setupInput.start();
   find('mission-run-external').onclick=()=>{
     if(find('mission-run-external').disabled)return;
-    const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}&v=kit-8`,'_blank');
+    const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}&v=nearby-17`,'_blank');
     if(tab){tab.opener=null;find('mission-run-status').textContent='Press Start in the simulation tab.';}
     else find('mission-run-status').textContent='Allow a new tab, then click Run simulation again.';
   };

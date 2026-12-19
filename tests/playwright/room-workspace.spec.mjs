@@ -7,7 +7,7 @@ const mission={missionType:'fire_hotspot_inspection',objective:'Find printed fir
 test.beforeEach(async({page})=>{
   await page.route('**/valerian/*',async route=>{
     const name=new URL(route.request().url()).pathname.split('/').pop();
-    const allowed=['room-icons.js','simulation.html','simulation-player.js','mission-flow.css','robot-map.js','robot-map.css','room-workspace.js','room-simulation.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-chat.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
+    const allowed=['room-icons.js','simulation.html','simulation-player.js','thinking-panel.js','robot-thinking.css','mission-flow.css','robot-map.js','robot-map.css','room-workspace.js','room-simulation.js','clearing-planner.js','robot-thinking.js','room-world.js','simulation-actions.js','simulation-action-executor.js','room-artifacts.js','task-specification.js','mission-review.js','mission-chat.js','mission-wizard.js','mission-presentation.js','mission-rooms.js','room-library.js'];
     if(!allowed.includes(name))return route.abort();
     await route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'text/javascript',body:await readFile(`src/main/resources/public/valerian/${name}`,'utf8')});
   });
@@ -454,9 +454,10 @@ test('player shows room icons and updates a door in both views as it opens',asyn
   await page.goto('/valerian/simulation.html?mission=local');
   await expect(page.locator('#player-phase')).toHaveText('Ready');
   for(const type of ['robot_east','door_closed','door_open','door_locked','door_random','chair','table','cabinet',
-    'bin','picture','window','wall','fire_picture','random_obstacle']){
+    'bin','picture','wall','fire_picture','random_obstacle']){
     await expect(page.locator(`#scene [data-icon="${type}"] svg.room-icon`)).toBeVisible();
   }
+  await expect(page.locator('#scene [data-window="east"]')).toBeVisible();
   await page.locator('#scene').screenshot({path:'target/room-icons.png'});
   await page.clock.install();await page.locator('#start').click();
   const door=page.locator('#scene [data-x="1"][data-y="0"], #robot-map [data-tile="1,0"]');

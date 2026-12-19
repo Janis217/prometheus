@@ -1,5 +1,5 @@
-import {mountRoomWorkspace} from './room-workspace.js?v=route-9';
-import {listLibraryRooms,loadLibraryRoom,saveLibraryRoom,libraryKey} from './room-library.js?v=kit-8';
+import {mountRoomWorkspace} from './room-workspace.js?v=nearby-17';
+import {listLibraryRooms,loadLibraryRoom,saveLibraryRoom,libraryKey} from './room-library.js?v=nearby-17';
 
 const el=id=>document.getElementById(id);
 const editor=mountRoomWorkspace(el('room-editor'),()=>null,{builderOnly:true});

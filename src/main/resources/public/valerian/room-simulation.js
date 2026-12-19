@@ -1,8 +1,9 @@
-import {projectMap} from './robot-map.js?v=kit-8';
-import {headings,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes} from './room-world.js?v=kit-8';
-export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=kit-8';
-import {createActionRequest,doorToolKitId} from './simulation-actions.js?v=kit-8';
-import {executeSimulationAction} from './simulation-action-executor.js?v=kit-8';
+import {projectMap} from './robot-map.js?v=nearby-17';
+import {variableTypes,onFloor,validateSightRange,headings,directionNames,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-17';
+export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=nearby-17';
+import {createActionRequest,doorToolKitId,isSearchTarget,targetTypes,nearbyCells} from './simulation-actions.js?v=nearby-17';
+import {planClearing,reachableWithoutFurniture} from './clearing-planner.js?v=nearby-17';
+import {executeSimulationAction,smokeStopRequired} from './simulation-action-executor.js?v=nearby-17';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -18,17 +19,17 @@ const riskPenalties={
 const unknownRouteTime=8;
 const routeTieWindow=1;
 const stepKey=step=>step?`${step.heading??''}:${step.action??''}:${step.targetId??''}${step.destination?`:${key(step.destination.x,step.destination.y)}`:''}`:'';
-function resolveFirePictures(room,random){
-  for(const picture of room.objects){
-    if(picture.type!=='fire_picture'||!picture.candidatePositions)continue;
-    const eligible=picture.candidatePositions.filter(({x,y})=>inside(room,x,y)
+function resolvePositions(room,random){
+  for(const item of room.objects){
+    if(!variableTypes.includes(item.type)||!item.candidatePositions)continue;
+    const eligible=item.candidatePositions.filter(({x,y})=>inside(room,x,y)
       && (room.robot.x!==x||room.robot.y!==y)
-      && !room.objects.some(other=>other!==picture&&other.x===x&&other.y===y));
-    if(!eligible.length)throw new Error('A fire picture has no eligible candidate position.');
+      && !room.objects.some(other=>onFloor(other)&&other!==item&&other.x===x&&other.y===y));
+    if(!eligible.length)throw new Error('An object has no eligible candidate position.');
     const {x,y}=eligible[Math.floor(random()*eligible.length)];
-    picture.x=x;
-    picture.y=y;
-    delete picture.candidatePositions;
+    item.x=x;
+    item.y=y;
+    delete item.candidatePositions;
   }
 }
 export const defaultSimulationOptions = Object.freeze({version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:512,startWithDoorTools:false});
@@ -42,9 +43,10 @@ export function simulationOptions(input){
 }
 export function startSimulation(room, specification, {beforeAction=null,random=Math.random}={}) {
   if(beforeAction!==null&&typeof beforeAction!=='function')throw new Error('Simulation beforeAction must be a function.');
-  if (!specification || specification.task !== 'inspect_room_for_printed_fire_indicator'
+  if (!specification || !['inspect_room_for_printed_fire_indicator','inspect_room_for_objects'].includes(specification.task)
     || specification.specificationStatus !== 'reviewable') throw new Error('Complete and review a supported task first.');
   const bound = structuredClone(specification);
+  validateSmokeSchedule(room);validateSightRange(room);
   const moves=obstacleMoves(room);
   room=structuredClone(room);
   for(const door of room.objects){
@@ -62,7 +64,7 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
     const type=outcomes[Math.floor(random()*outcomes.length)];
     return type==='empty'?[]:[{id:object.id,type,x:object.x,y:object.y}];
   });
-  resolveFirePictures(room,random);
+  resolvePositions(room,random);
   if(moves.length)room.obstacleMoves=moves;
   bound.simulationOptions=simulationOptions(specification.simulationOptions);
   const preferences=bound.intent?.preferences;
@@ -71,12 +73,12 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
   return {room:structuredClone(room), missionRevision:specification.missionRevision,
     roomRevision:room.revision, simulation:true, phase:'running', events:[], known:[], visited:[], photographed:[],
     inventory:{doorTools:bound.simulationOptions.startWithDoorTools},
-    damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,
+    damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,clearing:{plan:null,attempts:{},known:0,history:[]},
     observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], resistantDoors:[], avoidedDoors:[], skippedLockedDoors:[], scanned:{}, autonomousSteps:0,
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
     movementTime:movementSeconds[preferences?.speed]??movementSeconds.high,
     thoroughness:preferences?.thoroughness??'balanced',carefulness:preferences?.carefulness??'balanced',
-    scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0}};
+    scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0,heading:null,trail:[],detour:false}};
 }
 // Keep planner breadcrumbs local so pilot requests and exported decisions stay unchanged.
 const paths=new WeakMap();
@@ -85,7 +87,7 @@ export function robotMapSnapshot(run){
   const {width,height,shape,robot}=run.room;
   return projectMap({width,height,shape,pose:robot,start:run.specification.room.configuration.robot,
     visible:run.events.at(-1)?.perceptionAfter.visible,known:run.known,visited:run.visited,
-    observedObjects:run.observedObjects,path:run.plannedPath});
+    observedObjects:run.observedObjects,path:run.plannedPath,pushes:run.plannedPushes});
 }
 
 function observe(run) {
@@ -103,7 +105,7 @@ function observe(run) {
     const target=objects.find(object=>object.id===failure.objectId);
     if(target?!sameTile(target,failure.from):visible.has(key(failure.from.x,failure.from.y)))return false;
     if(!visible.has(key(failure.destination.x,failure.destination.y)))return true;
-    const occupied=objects.some(object=>sameTile(object,failure.destination))||sameTile(run.room.robot,failure.destination);
+    const occupied=objects.some(object=>onFloor(object)&&sameTile(object,failure.destination))||sameTile(run.room.robot,failure.destination);
     if(failure.code==='DESTINATION_OCCUPIED'&&occupied)failure.observedOccupied=true;
     return !failure.observedOccupied||occupied;
   });
@@ -132,12 +134,21 @@ export function executeAction(run,call,decision) {
     if(response.status==='blocked'&&response.code!=='OUT_OF_REACH'
       &&from&&destination&&inside(run.room,from.x,from.y)&&inside(run.room,destination.x,destination.y))
       run.failedRelocations.push({objectId,from,destination,code:response.code,observedOccupied:false});
+    if(event.success){
+      run.clearing.history.push({objectId,type:response.data.type,from:{...from},to:{...destination},sequence:event.sequence});
+      // The robot put it there, so it knows the new spot even if smoke or a corner hides it.
+      // A later look at that tile still corrects the map if something changed.
+      run.observedObjects=run.observedObjects.map(object=>object.id===objectId?{...object,x:destination.x,y:destination.y}:object);
+      const slot=key(destination.x,destination.y);
+      if(!run.known.includes(slot))run.known.push(slot);
+    }
   }
   const previousCoverage=run.known.length;
   event.perceptionAfter=observe(run);
   const path=paths.get(decision?.selected)??paths.get(call)??[];
   const here=key(run.room.robot.x,run.room.robot.y);
   const index=path.indexOf(here);
+  run.plannedPushes=[];
   run.plannedPath=run.phase==='running'&&event.success&&index>=0
     &&!event.worldChanges?.some(change=>change.status==='applied')?path.slice(index):[];
   if(event.action==='turn'&&event.success){
@@ -168,13 +179,203 @@ function mappedDestinations(run,target,intendedRoute){
   const robot=run.room.robot,targetId=target.id;
   const known=new Set(run.known);
   const occupied=new Set([key(robot.x,robot.y),
-    ...run.observedObjects.map(object=>key(object.x,object.y)),
+    ...run.observedObjects.filter(onFloor).map(object=>key(object.x,object.y)),
     ...intendedRoute.map(tile=>key(tile.x,tile.y))]);
   return headings.map(([dx,dy])=>({x:target.x+dx,y:target.y+dy}))
     .filter(tile=>inside(run.room,tile.x,tile.y)&&known.has(key(tile.x,tile.y))&&!occupied.has(key(tile.x,tile.y))
       &&!run.failedRelocations.some(failure=>failure.objectId===targetId&&sameTile(target,failure.from)&&sameTile(tile,failure.destination)));
 }
+function pendingTargets(run){
+  return run.observedObjects.filter(object=>isSearchTarget(run,object)&&!run.confirmed.includes(object.id));
+}
+function clearingView(run){
+  const options=run.specification.simulationOptions,penalties=riskPenalties[run.carefulness];
+  const skipLocked=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
+  return {robot:run.room.robot,start:run.specification.room.configuration.robot,known:run.known,objects:run.observedObjects.filter(onFloor),
+    immovable:run.immovableObstacles,failed:run.failedRelocations,moveTime:run.movementTime,startPenalty:20,
+    risk:object=>isLightObstacle(object)?penalties.lightRelocation:penalties.heavyRelocation,
+    canPass:(door,from)=>options.doors==='open_unlocked'&&doorOpeningMethod(door,from)!==null
+      &&(door.locked?!skipLocked&&run.inventory.doorTools&&!run.resistantDoors.includes(door.id):!run.failedDoors.includes(door.id))};
+}
+// Tiles worth clearing a path to: evidence first, then unexplored floor, then locks that tools may open.
+function clearingGoals(run,targets){
+  const options=run.specification.simulationOptions,start=run.specification.room.configuration.robot;
+  if(run.returning)return [[{x:start.x,y:start.y,kind:'return'}]];
+  const known=new Set(run.known),goals=[],locks=[],evidence=new Map();
+  for(const target of targets)for(const [dx,dy] of [[0,0],...headings]){
+    const x=target.x+dx,y=target.y+dy;
+    if(known.has(key(x,y)))evidence.set(key(x,y),{x,y,kind:'evidence',target:{id:target.id,type:target.type,x:target.x,y:target.y}});
+  }
+  const scanHeadings=run.thoroughness==='low'?2:4;
+  for(const slot of run.known){
+    const [x,y]=slot.split(',').map(Number),scanned=run.scanned[slot]||[];
+    if(run.room.smoke&&scanned.length>=scanHeadings)continue;
+    // Standing where furniture is now can also open a new sightline.
+    if(headings.some(([dx,dy])=>inside(run.room,x+dx,y+dy)&&!known.has(key(x+dx,y+dy)))
+      ||headings.some((_,heading)=>!scanned.includes(heading)
+        &&[...visibleCells({...run.room,objects:run.observedObjects,robot:{x,y,heading}})].some(cell=>!known.has(cell))))
+      goals.push({x,y,kind:'explore'});
+  }
+  for(const door of run.observedObjects){
+    if(door.type!=='door'||door.open||options.doors!=='open_unlocked')continue;
+    if(!door.locked&&!run.failedDoors.includes(door.id)){goals.push({x:door.x,y:door.y,kind:'explore'});continue;}
+    if(run.specification.intent?.hardConstraints?.skipLockedDoors===true||run.resistantDoors.includes(door.id))continue;
+    for(const [dx,dy] of headings){
+      const tile={x:door.x+dx,y:door.y+dy};
+      if(known.has(key(tile.x,tile.y))&&doorOpeningMethod(door,tile)!==null)locks.push({...tile,kind:'lock'});
+    }
+  }
+  return [[...evidence.values()],goals,locks];
+}
+// Looking is cheaper than lifting. Before moving anything, visit a reachable
+// tile whose unscanned headings should reveal unknown floor, e.g. past a chair.
+function viewpointRoute(run,focus=null){
+  if(run.returning||(!focus&&run.room.smoke&&run.thoroughness==='low'))return null;
+  const view=clearingView(run),known=new Set(run.known),robot=run.room.robot;
+  const objects=new Map(run.observedObjects.filter(onFloor).map(object=>[key(object.x,object.y),object]));
+  const previous=new Map([[key(robot.x,robot.y),null]]),queue=[{x:robot.x,y:robot.y,distance:0}];
+  let best=null;
+  for(let i=0;i<queue.length;i++){
+    const tile=queue[i],slot=key(tile.x,tile.y);
+    if(best&&tile.distance>best.tile.distance+2)break;
+    const scanned=run.scanned[slot]??[];
+    for(let heading=0;heading<headings.length;heading++){
+      if(scanned.includes(heading))continue;
+      const sight=visibleCells({...run.room,objects:run.observedObjects,robot:{x:tile.x,y:tile.y,heading}});
+      let gain=0;for(const cell of sight)if(!known.has(cell)&&(!focus||focus.has(cell)))gain++;
+      if(gain&&(!best||gain-2*tile.distance>best.gain-2*best.tile.distance))best={tile,heading,gain};
+    }
+    for(const [dx,dy] of headings){
+      const next={x:tile.x+dx,y:tile.y+dy,distance:tile.distance+1},id=key(next.x,next.y),object=objects.get(id);
+      if(!known.has(id)||previous.has(id))continue;
+      if(blocksMovement(object)&&!(object.type==='door'&&!object.locked&&view.canPass(object,tile)))continue;
+      previous.set(id,tile);queue.push(next);
+    }
+  }
+  if(!best)return null;
+  const path=[];for(let tile=best.tile;tile;tile=previous.get(key(tile.x,tile.y)))path.unshift(tile);
+  const next=path[1];
+  const heading=next?headings.findIndex(([dx,dy])=>robot.x+dx===next.x&&robot.y+dy===next.y):best.heading;
+  const route={strategy:'look',goal:{x:best.tile.x,y:best.tile.y},step:{heading},
+    time:(best.tile.distance+1)*run.movementTime,uncertainty:0};
+  paths.set(route,path.map(tile=>key(tile.x,tile.y)));
+  return route;
+}
+// Several moves may be needed before a route opens. Commit to one plan and
+// keep it while the world matches it. New knowledge allows fresh attempts.
+function clearingRoute(run,targets){
+  const memory=run.clearing,robot=run.room.robot;
+  if(run.known.length!==memory.known){memory.known=run.known.length;memory.attempts={};}
+  let plan=memory.plan;
+  const usable=move=>{
+    const object=run.observedObjects.find(item=>item.id===move.objectId);
+    return object&&sameTile(object,move.from)&&!run.immovableObstacles.includes(object.id)
+      &&!sameTile(robot,move.to)&&!run.observedObjects.some(item=>onFloor(item)&&sameTile(item,move.to))
+      &&!run.failedRelocations.some(failure=>failure.objectId===object.id&&sameTile(failure.from,move.from)&&sameTile(failure.destination,move.to));
+  };
+  const current=()=>{
+    while(plan.done<plan.moves.length){
+      const object=run.observedObjects.find(item=>item.id===plan.moves[plan.done].objectId);
+      if(!object||!sameTile(object,plan.moves[plan.done].to))break;
+      plan.done++;
+    }
+    return plan.moves[plan.done];
+  };
+  let move=plan&&plan.returning===!!run.returning?current():null,path=move&&usable(move)?walkTo(run,move.from):null;
+  if(!path){
+    plan=memory.plan=null;
+    // A search that found nothing stays valid until the map, a lock or an attempt changes.
+    const situation=JSON.stringify([run.returning,run.known.length,run.scanned,run.observedObjects.map(object=>[object.id,object.x,object.y,object.open,object.locked]),
+      run.immovableObstacles,run.failedRelocations.length,run.failedDoors,run.resistantDoors,run.inventory.doorTools,memory.attempts,targets.length]);
+    if(memory.hopeless!==situation)for(const goals of clearingGoals(run,targets)){
+      const open=goals.filter(goal=>(memory.attempts[`${goal.kind}:${key(goal.x,goal.y)}`]??0)<2);
+      const found=open.length?planClearing(clearingView(run),open):null;
+      if(!found)continue;
+      const id=`${found.goal.kind}:${key(found.goal.x,found.goal.y)}`;
+      memory.attempts[id]=(memory.attempts[id]??0)+1;
+      plan=memory.plan={...found,done:0,returning:!!run.returning};
+      break;
+    }
+    if(!plan){
+      memory.hopeless=situation;
+      const probe=run.returning?null:probeMove(run);
+      if(!probe)return null;
+      plan=memory.plan={goal:{...probe.from,kind:'probe'},moves:[probe],cost:probe.cost,done:0,returning:false};
+    }
+    move=current();path=walkTo(run,move.from);
+    if(!path)return null;
+  }
+  const next=path[1],beside=path.length===2;
+  const object=run.observedObjects.find(item=>item.id===move.objectId);
+  const heading=headings.findIndex(([dx,dy])=>robot.x+dx===next.x&&robot.y+dy===next.y);
+  const ready=beside&&visibleCells(run.room).has(key(object.x,object.y));
+  const remaining=plan.moves.length-plan.done;
+  const {kind,target}=plan.goal;
+  const route={strategy:'clear_path',goal:target?{id:target.id,x:target.x,y:target.y}:{x:plan.goal.x,y:plan.goal.y},
+    step:ready?{action:'relocate_obstacle',targetId:move.objectId,destination:{...move.to}}:{heading},
+    time:Math.round(plan.cost*10)/10,uncertainty:0,
+    clearing:{purpose:kind,total:plan.moves.length,remaining,
+      moves:plan.moves.map(({objectId,type,from,to},index)=>({objectId,type,from:{...from},to:{...to},done:index<plan.done}))}};
+  paths.set(route,(beside?path.slice(0,1):path.slice(0,-1)).map(tile=>key(tile.x,tile.y)));
+  return route;
+}
+// Last resort: try to push something into a tile the robot cannot see. An
+// occupied tile stops the attempt, and the failure is remembered.
+function probeMove(run){
+  const view=clearingView(run),known=new Set(run.known),robot=run.room.robot;
+  let best=null;
+  for(const object of run.observedObjects){
+    if(!isRelocatableObstacle(object)||run.immovableObstacles.includes(object.id))continue;
+    const path=walkTo(run,object);
+    if(!path)continue;
+    const stand=path.at(-2);
+    for(const [dx,dy] of headings){
+      const to={x:object.x+dx,y:object.y+dy};
+      if(!inside(run.room,to.x,to.y)||known.has(key(to.x,to.y))
+        ||run.failedRelocations.some(failure=>failure.objectId===object.id&&sameTile(failure.from,object)&&sameTile(failure.destination,to)))continue;
+      // Pushing sideways leaves the way ahead open.
+      const ahead=to.x-object.x===object.x-stand.x&&to.y-object.y===object.y-stand.y;
+      const cost=(path.length-2)*run.movementTime+relocationSeconds(object)+view.risk(object)+(ahead?1:0);
+      if(!best||cost<best.cost)best={objectId:object.id,type:object.type,from:{x:object.x,y:object.y},to,stand:{x:stand.x,y:stand.y},cost};
+    }
+  }
+  return best;
+}
+// Shortest observed walk that ends beside an obstacle. The obstacle itself is the last tile.
+function walkTo(run,target){
+  const view=clearingView(run),known=new Set(run.known),robot=run.room.robot;
+  const objects=new Map(run.observedObjects.filter(onFloor).map(object=>[key(object.x,object.y),object]));
+  const previous=new Map([[key(robot.x,robot.y),null]]),queue=[{x:robot.x,y:robot.y}];
+  for(let i=0;i<queue.length;i++)for(const [dx,dy] of headings){
+    const next={x:queue[i].x+dx,y:queue[i].y+dy},slot=key(next.x,next.y);
+    if(!known.has(slot)||previous.has(slot))continue;
+    const object=objects.get(slot);
+    if(sameTile(next,target)){
+      const path=[next];
+      for(let tile=queue[i];tile;tile=previous.get(key(tile.x,tile.y)))path.unshift(tile);
+      return path;
+    }
+    if(blocksMovement(object)&&!(object.type==='door'&&!object.locked&&view.canPass(object,queue[i])))continue;
+    previous.set(slot,queue[i]);queue.push(next);
+  }
+  return null;
+}
+// True when furniture is the reason why a seen target or unexplored floor stays out of reach.
 function relocationBlocked(run,pending){
+  if(adjacentRelocationBlocked(run,pending))return true;
+  if(!run.observedObjects.some(isRelocatableObstacle))return false;
+  const view=clearingView(run),open=reachableWithoutFurniture(view);
+  const direct=reachableWithoutFurniture({...view,objects:view.objects.map(object=>isRelocatableObstacle(object)?{...object,type:'wall'}:object)});
+  return clearingGoals(run,pending).some(goals=>{
+    const reachable=goals.filter(goal=>open.has(key(goal.x,goal.y)));
+    if(goals[0]?.kind==='evidence')return pending.some(target=>{
+      const near=reachable.filter(goal=>goal.target.id===target.id);
+      return near.length&&!near.some(goal=>direct.has(key(goal.x,goal.y)));
+    });
+    return reachable.some(goal=>!direct.has(key(goal.x,goal.y)));
+  });
+}
+function adjacentRelocationBlocked(run,pending){
   const robot=run.room.robot;
   return run.observedObjects.some(object=>isRelocatableObstacle(object)&&Math.abs(object.x-robot.x)+Math.abs(object.y-robot.y)===1
     &&(run.immovableObstacles.includes(object.id)
@@ -204,7 +405,7 @@ function chooseRoute(run,routes,alternatives=routes){
   const last=run.events.at(-1);
   const changes=last?.worldChanges?.filter(change=>change.status==='applied')??[];
   const replan=last&&(last.response.status==='blocked'||changes.length)
-    ?{afterSequence:last.sequence,feedback:last.response.status==='blocked'?last.response.code:'OBSTACLE_MOVED',
+    ?{afterSequence:last.sequence,feedback:last.response.status==='blocked'?last.response.code:changes.some(c=>c.type==='smoke')?'SMOKE_ONSET':'OBSTACLE_MOVED',
       previousStep:last.decision?.selected?.step??null}
     :null;
   return {step:selected?.step,decision:{
@@ -264,7 +465,7 @@ function routeOptions(run,targets,relocation){
   const movementTime=run.movementTime, scanHeadings=run.thoroughness==='low'?2:4;
   const uncertainLockTime=riskPenalties[run.carefulness].lock;
   const known=new Set(run.known);
-  const objects=new Map(run.observedObjects.map(object=>[key(object.x,object.y),object]));
+  const objects=new Map(run.observedObjects.filter(onFloor).map(object=>[key(object.x,object.y),object]));
   const clearedSlot=relocation?key(relocation.object.x,relocation.object.y):null;
   if(relocation){
     objects.delete(clearedSlot);
@@ -413,7 +614,36 @@ function planRoute(run,targets){
       relocations.push(option);
     }
   }
+  if(!baseline.routes.length){
+    // A committed plan outranks a fresh single move, which could undo it.
+    const look=relocations.length?null:viewpointRoute(run);
+    if(look)return chooseRoute(run,[look],[look,...relocations]);
+    const committed=run.clearing.plan;
+    const clearing=committed||!relocations.length?clearingRoute(run,targets):null;
+    if(clearing)return chooseRoute(run,[clearing],[clearing,...relocations]);
+  }else run.clearing.plan=null;
   return chooseRoute(run,[...baseline.routes,...relocations],[...(baseline.alternatives??baseline.routes),...relocations]);
+}
+
+// Full searches already explore the room. Before leaving, look for a reachable
+// viewpoint for any gaps in the requested area, including on first-match runs.
+function inspectNearby(run){
+  const radius=run.specification.intent?.nearbyRadius;
+  if(!radius||run.returning||!run.findings.length)return null;
+  const missing=new Set();
+  for(const finding of run.findings)
+    for(const cell of nearbyCells(run.room,finding.position,radius))missing.add(cell);
+  for(const cell of run.known)missing.delete(cell);
+  if(!missing.size)return null;
+  const route=viewpointRoute(run,missing);
+  if(!route)return null;
+  const {robot}=run.room,heading=route.step.heading;
+  const [dx,dy]=headings[heading];
+  const door=run.observedObjects.find(o=>o.type==='door'&&!o.open&&o.x===robot.x+dx&&o.y===robot.y+dy);
+  const action=robot.heading!==heading?turnToward(robot.heading,heading):
+    door?{action:'open_door',targetId:door.id}:{action:'move'};
+  paths.set(action,paths.get(route));
+  return action;
 }
 
 function returnPlan(run){
@@ -430,7 +660,7 @@ function returnPlan(run){
   return door?{action:'open_door',targetId:door.id,decision}:{action:'move',decision};
 }
 function returnStep(run){
-  const next=returnPlan(run);
+  const next=inspectNearby(run)??returnPlan(run);
   return act(run,next.action,next.targetId,'simulation_tick',next);
 }
 
@@ -443,25 +673,133 @@ function pilotRouteHint(run,pending,perception){
   const {goal,strategy}=decision.selected;
   const path=paths.get(decision.selected);
   const {robot}=run.room;
-  if(step.heading!==undefined&&robot.heading!==step.heading)return {...turnToward(robot.heading,step.heading),goal,strategy,path};
-  if(step.action)return {...step,goal,strategy,path};
+  // Show why furniture is moved in the pilot's timeline as well.
+  const explained=strategy==='clear_path'?{decision}:{};
+  if(step.heading!==undefined&&robot.heading!==step.heading)return {...turnToward(robot.heading,step.heading),goal,strategy,path,...explained};
+  if(step.action)return {...step,goal,strategy,path,...explained};
   const [dx,dy]=headings[robot.heading];
   const door=perception.objects.find(object=>object.type==='door'&&!object.open&&object.x===robot.x+dx&&object.y===robot.y+dy);
-  return {action:door?'open_door':'move',targetId:door?.id,goal,strategy,path};
+  return {action:door?'open_door':'move',targetId:door?.id,goal,strategy,path,...explained};
 }
 
 function pilotChoiceKey(pose,choice){
   return [pose.x,pose.y,pose.heading,choice.action,choice.direction??'',choice.targetId??'',choice.destination?key(choice.destination.x,choice.destination.y):''].join(':');
 }
 
+// Free-text operator instructions are followed by the model. It chooses among
+// the neighbouring tiles; the simulator still enforces walls, doors and limits.
+const sides=[['left',3],['ahead',0],['right',1],['back',2]];
+const stallLimit=24,pushesPerObject=2;
+export const operatorInstructions=run=>run.specification.intent?.instructions?.trim()||null;
+const robotKey=({room:{robot}})=>`${key(robot.x,robot.y)},${robot.heading}`;
+function tileState(run,tile){
+  if(!inside(run.room,tile.x,tile.y))return 'room edge';
+  const object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,tile));
+  if(!run.known.includes(key(tile.x,tile.y)))return 'unknown';
+  if(!object)return 'free';
+  return object.type==='door'?(object.open?'open door':object.locked?'locked door':'closed door'):object.type.replaceAll('_',' ');
+}
+// What the robot can reach on its map without lifting anything, and what is still worth reaching there.
+function openFloor(run,objects=run.observedObjects){
+  return reachableWithoutFurniture({...clearingView(run),objects:objects.filter(onFloor).map(item=>isRelocatableObstacle(item)?{...item,type:'wall'}:item)});
+}
+function unexploredTiles(run){
+  return new Set(clearingGoals(run,pendingTargets(run)).flat().map(goal=>key(goal.x,goal.y)));
+}
+// Furniture in the way is moved, not treated as a wall, but only if the map shows that something
+// new becomes reachable. Keep the most floor reachable, prefer seen tiles, and leave the way ahead open.
+function pushAside(run,object,heading){
+  if(!isRelocatableObstacle(object)||run.immovableObstacles.includes(object.id)
+    ||(run.carefulness==='high'&&!isLightObstacle(object)))return null;
+  const earlier=run.clearing.history.filter(move=>move.objectId===object.id);
+  if(earlier.length>=pushesPerObject)return null;
+  const {robot}=run.room,start=run.specification.room.configuration.robot,known=new Set(run.known);
+  const others=run.observedObjects.filter(item=>item.id!==object.id);
+  const before=openFloor(run),goals=[...unexploredTiles(run)].filter(tile=>!before.has(tile));
+  if(!goals.length)return null;
+  let best=null;
+  headings.forEach(([dx,dy],direction)=>{
+    const to={x:object.x+dx,y:object.y+dy};
+    if(!inside(run.room,to.x,to.y)||sameTile(to,robot)||sameTile(to,start)||run.observedObjects.some(item=>onFloor(item)&&sameTile(item,to))
+      ||earlier.some(move=>sameTile(move.from,to))
+      ||run.failedRelocations.some(failure=>failure.objectId===object.id&&sameTile(failure.from,object)&&sameTile(failure.destination,to)))return;
+    const open=openFloor(run,[...others,{...object,...to}]);
+    if(!open.has(key(start.x,start.y))||!goals.some(tile=>open.has(tile)))return;
+    const score=open.size*4+(known.has(key(to.x,to.y))?2:0)+(direction===heading?0:1);
+    if(!best||score>best.score)best={score,to};
+  });
+  return best?.to??null;
+}
+function stepToward(run,heading){
+  const {robot}=run.room;
+  if(robot.heading!==heading)return {...turnToward(robot.heading,heading),toward:heading};
+  const [dx,dy]=headings[heading],front={x:robot.x+dx,y:robot.y+dy};
+  const object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,front));
+  if(!run.known.includes(key(front.x,front.y)))return null;
+  if(object?.type==='door'&&!object.open)
+    return clearingView(run).canPass(object,robot)&&!object.locked?{action:'open_door',targetId:object.id,toward:heading}:null;
+  if(object&&isRelocatableObstacle(object)){
+    const destination=pushAside(run,object,heading);
+    return destination?{action:'relocate_obstacle',targetId:object.id,destination,toward:heading}:null;
+  }
+  return inside(run.room,front.x,front.y)&&!blocksMovement(object)?{action:'move',toward:heading}:null;
+}
+function instructedCandidates(run){
+  const {robot}=run.room,memory=run.pilotMemory,view=clearingView(run),candidates=[];
+  for(const [side,offset] of sides){
+    const heading=(robot.heading+offset)%4,[dx,dy]=headings[heading],to={x:robot.x+dx,y:robot.y+dy};
+    if(!inside(run.room,to.x,to.y))continue;
+    const state=tileState(run,to),object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,to));
+    const unknown=state==='unknown',door=object?.type==='door'&&!object.open;
+    const furniture=!!object&&isRelocatableObstacle(object);
+    if(furniture&&!pushAside(run,object,heading))continue;
+    if(!unknown&&!furniture&&(door?!view.canPass(object,robot)||object.locked:blocksMovement(object)))continue;
+    if(unknown&&(run.scanned[key(robot.x,robot.y)]??[]).includes(heading))continue;
+    const step=heading===robot.heading?stepToward(run,heading):{...turnToward(robot.heading,heading),...(unknown?{}:{toward:heading})};
+    if(!step)continue;
+    const around=turn=>{const [ax,ay]=headings[(heading+turn+4)%4];return tileState(run,{x:to.x+ax,y:to.y+ay});};
+    candidates.push({...step,option:{direction:side,compass:directionNames[heading],purpose:unknown?'look at an unknown tile':door?'open the door and go through'
+      :furniture?`move the ${object.type} aside and go through`:'go one tile',
+      to,tile:state,...(furniture?{furniture:true}:{}),timesUsed:memory.traversals[`${key(robot.x,robot.y)}>${key(to.x,to.y)}`]??0,visited:run.visited.includes(key(to.x,to.y)),
+      ...(unknown?{}:{afterwards:{left:around(-1),ahead:around(0),right:around(1)}})}});
+  }
+  return candidates;
+}
+
+// Being back in the same pose with nothing new means the rule leads in circles.
+// The route planner then takes over until there is new ground to apply it to.
+function ruleCandidates(run){
+  const memory=run.pilotMemory,here=robotKey(run);
+  // Asking twice about the same moment, for example after a pause, is not a circle.
+  if(memory.thoughtAt===run.sequence)memory.trail.pop();
+  memory.thoughtAt=run.sequence;
+  if(memory.heading===null&&(memory.trail.includes(here)||memory.stepsWithoutProgress>=stallLimit))memory.detour=true;
+  memory.trail.push(here);
+  if(memory.detour)return [];
+  // Finish a chosen direction before asking again: turn, clear or open the way and then enter.
+  const going=memory.heading===null?null:stepToward(run,memory.heading);
+  if(going)return [going];
+  // The map decides where the rule is useful: only directions that lead to something new count.
+  // Without one, the route planner takes the direct way to the next unexplored place.
+  const goals=unexploredTiles(run),open=openFloor(run),free=[...goals].some(tile=>open.has(tile));
+  const fresh=instructedCandidates(run).filter(({option})=>option.furniture||option.tile==='unknown'||(free&&!option.visited));
+  // Lifting is only worth it here when no free direction leads to something new.
+  const walkable=fresh.filter(({option})=>!option.furniture);
+  if(!fresh.length)memory.detour=true;
+  return walkable.length?walkable:fresh;
+}
 export function simulationPilotTurn(run){
   const perception=observe(run),pose={...run.room.robot},options=run.specification.simulationOptions;
+  if(smokeStopRequired(run))return {revision:run.missionRevision,candidates:[{action:'stop',reason:'smoke_policy'}],
+    observation:{pose,smoke:true,constraints:run.specification.intent.hardConstraints,visible:perception.visible}};
   const adjacent=object=>Math.abs(object.x-pose.x)+Math.abs(object.y-pose.y)===1;
-  const pending=run.observedObjects.filter(object=>object.type==='fire_picture'&&!run.confirmed.includes(object.id));
+  const pending=pendingTargets(run);
   const memory=run.pilotMemory;
   const headingHome=run.returning||(run.confirmed.length&&options.searchGoal==='first');
   const scan=headingHome?null:scanTurn(run,pending);
-  const hint=headingHome?{}:scan?{...scan,strategy:'scan',goal:{x:pose.x,y:pose.y}}:pilotRouteHint(run,pending,perception);
+  // Following an instruction needs no route plan until the rule leads in circles.
+  const instructions=operatorInstructions(run),ruled=instructions&&!headingHome?ruleCandidates(run):[];
+  const hint=headingHome||ruled.length?{}:scan?{...scan,strategy:'scan',goal:{x:pose.x,y:pose.y}}:pilotRouteHint(run,pending,perception);
   let candidates=[hint.direction?{action:'turn',direction:hint.direction}:{action:'turn'}];
   const [dx,dy]=headings[pose.heading],front={x:pose.x+dx,y:pose.y+dy};
   const reversing=sameTile(front,memory.previousTile);
@@ -469,8 +807,8 @@ export function simulationPilotTurn(run){
     &&!perception.objects.some(object=>sameTile(object,front)&&blocksMovement(object)))
     candidates.push({action:'move',...(reversing?{backtrack:{strategy:hint.strategy,goal:hint.goal}}:{})});
   const skipLocks=run.specification.intent?.hardConstraints?.skipLockedDoors===true;
-  for(const object of perception.objects.filter(adjacent)){
-    if(object.type==='fire_picture'&&!run.confirmed.includes(object.id))
+  for(const object of perception.objects.filter(o=>adjacent(o)||sameTile(o,pose)&&isSearchTarget(run,o))){
+    if(isSearchTarget(run,object)&&!run.confirmed.includes(object.id))
       candidates.push({action:options.evidence==='photo'?'take_photo':'record_observation',targetId:object.id});
     if(object.type==='door'&&!object.open&&options.doors==='open_unlocked'&&doorOpeningMethod(object,pose)!==null){
       if(!object.locked)candidates.push({action:'open_door',targetId:object.id});
@@ -483,39 +821,66 @@ export function simulationPilotTurn(run){
   const start=run.specification.room.configuration.robot;
   if(!skipLocks&&options.doors==='open_unlocked'&&!run.inventory.doorTools&&sameTile(pose,start))
     candidates.push({action:'pick_up',targetId:doorToolKitId});
+  if(hint.action==='relocate_obstacle'&&!candidates.some(choice=>pilotChoiceKey(pose,choice)===pilotChoiceKey(pose,hint)))
+    candidates.push({action:'relocate_obstacle',targetId:hint.targetId,destination:hint.destination});
   const hintedAction=candidates.find(choice=>pilotChoiceKey(pose,choice)===pilotChoiceKey(pose,hint));
   const captures=candidates.filter(choice=>choice.action==='take_photo'||choice.action==='record_observation');
 
-  if(headingHome||(run.confirmed.length&&!captures.length&&!hint.action)){
+  const finish=headingHome||(run.confirmed.length&&!captures.length&&!ruled.length&&!hint.action);
+  const inspection=finish&&inspectNearby(run);
+  if(inspection){
+    candidates=[inspection];
+  }else if(finish){
     const {decision,...choice}=returnPlan(run);
     if(choice.action==='move'&&reversing)choice.backtrack={strategy:'return',goal:{x:start.x,y:start.y}};
     if(decision?.selected)paths.set(choice,paths.get(decision.selected));
     candidates=[choice];
   }else if(captures.length){
     candidates=captures;
+  }else if(ruled.length){
+    candidates=ruled;
   }else{
     if(hintedAction&&hint.path)paths.set(hintedAction,hint.path);
+    if(hintedAction&&hint.decision)hintedAction.decision=hint.decision;
     candidates=candidates.filter(choice=>choice===hintedAction);
     if(!candidates.length)candidates=[{action:'stop',reason:hint.stopReason??'pilot_stopped'}];
   }
   const map={observedCells:run.known,visitedCells:run.visited,scannedHeadings:run.scanned,
-    objectsByCell:Object.fromEntries(run.observedObjects.map(object=>[key(object.x,object.y),object])),
+    objectsByCell:Object.fromEntries(run.observedObjects.filter(onFloor).map(object=>[key(object.x,object.y),object])),
+    windows:run.observedObjects.filter(object=>!onFloor(object)),
     previousTile:memory.previousTile,traversals:memory.traversals,stepsWithoutProgress:memory.stepsWithoutProgress};
   const hintIndex=candidates.indexOf(hintedAction);
-  const guidance=run.returning?{goal:{x:start.x,y:start.y},strategy:'return',choice:0}:hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
-  return {revision:run.missionRevision,candidates,observation:{pose,start,smoke:run.room.smoke,
+  const guidance=inspection?{goal:run.findings.at(-1).position,strategy:'surroundings',choice:0}:run.returning?{goal:{x:start.x,y:start.y},strategy:'return',choice:0}:hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
+  const moved=run.clearing.history;
+  return {revision:run.missionRevision,candidates,observation:{pose,
+    ...(instructions?{instructions,facing:directionNames[pose.heading],surroundings:Object.fromEntries(sides.map(([side,offset])=>{
+      const [ax,ay]=headings[(pose.heading+offset)%4];return [side,tileState(run,{x:pose.x+ax,y:pose.y+ay})];}))}:{}),
+    ...(moved.length?{movedObjects:moved}:{}),start,smoke:run.room.smoke,
     visible:perception.visible,map,guidance,
     actionAttempts:candidates.map(choice=>memory.choices[pilotChoiceKey(pose,choice)]??0),
+    targets:targetTypes(run.specification.intent),sightRange:run.room.smoke?1:run.room.sightRange??null,
     unrecordedIndicators:pending.map(object=>object.id),
     inventory:run.inventory,findings:run.findings,options,preferences:run.specification.intent?.preferences,
     constraints:run.specification.intent?.hardConstraints,stepsRemaining:options.stepLimit-run.autonomousSteps,
     recent:run.events.slice(-12).map(event=>({action:event.action,targetId:event.targetId,pose:event.pose,code:event.response.code}))}};
 }
 
+// Put the next intended way on the robot's map before it moves.
+export function announcePlan(run,choice){
+  const {robot}=run.room,ahead=heading=>key(robot.x+headings[heading][0],robot.y+headings[heading][1]);
+  const heading=choice?.option?.compass?directionNames.indexOf(choice.option.compass):choice?.toward;
+  run.plannedPath=!choice?[]:paths.get(choice)??(heading>=0?[key(robot.x,robot.y),ahead(heading)]
+    :choice.action==='move'?[key(robot.x,robot.y),ahead(robot.heading)]:[]);
+  const planned=choice?.decision?.selected?.clearing?.moves.filter(move=>!move.done);
+  const object=choice?.action==='relocate_obstacle'?run.observedObjects.find(item=>item.id===choice.targetId):null;
+  run.plannedPushes=(planned??(object?[{from:object,to:choice.destination}]:[])).map(({from,to})=>({from:{x:from.x,y:from.y},to:{x:to.x,y:to.y}}));
+}
+
 export function applyPilotChoice(run,choice,trigger='ai_simulation'){
+  if(smokeStopRequired(run))return act(run,'stop',null,trigger,{reason:'smoke_policy'});
   run.autonomousSteps++;
   if(choice.action==='report_findings'&&run.specification.simulationOptions.searchGoal==='all'){
-    const pending=run.observedObjects.filter(object=>object.type==='fire_picture'&&!run.confirmed.includes(object.id));
+    const pending=pendingTargets(run);
     const hint=pilotRouteHint(run,pending,observe(run));
     run.searchExhausted=!hint.action;
     if(hint.stopReason==='locked_doors'){
@@ -526,30 +891,37 @@ export function applyPilotChoice(run,choice,trigger='ai_simulation'){
     run.relocationBlocked=relocationBlocked(run,pending);
   }
   const memory=run.pilotMemory,from={...run.room.robot};
-  const priorCoverage=run.known.length+run.visited.length;
+  const priorCoverage=run.known.length+run.visited.length,before=new Set(run.known);
   const attempt=pilotChoiceKey(from,choice);
   memory.choices[attempt]=(memory.choices[attempt]??0)+1;
   const event=act(run,choice.action,choice.targetId,trigger,choice);
+  memory.heading=event.success&&choice.toward!==undefined&&event.action!=='move'?choice.toward:null;
   if(event.action==='move'&&event.success){
     memory.previousTile={x:from.x,y:from.y};
     const edge=`${key(from.x,from.y)}>${key(event.pose.x,event.pose.y)}`;
     memory.traversals[edge]=(memory.traversals[edge]??0)+1;
   }
   const changedWorld=event.success&&['open_door','use_door_tools','relocate_obstacle','take_photo','record_observation','pick_up'].includes(event.action);
-  if(changedWorld||run.known.length+run.visited.length>priorCoverage)memory.stepsWithoutProgress=0;
+  const newGround=run.known.length+run.visited.length>priorCoverage;
+  // Finish a started furniture plan and reach unseen floor before the rule applies again.
+  const plan=run.clearing.plan,unfinished=plan?.moves.some((move,index)=>index>=plan.done
+    &&!run.observedObjects.some(object=>object.id===move.objectId&&sameTile(object,move.to)));
+  if(!unfinished&&event.perceptionAfter.visible.some(tile=>!before.has(tile)))memory.detour=false;
+  if(changedWorld||newGround){memory.stepsWithoutProgress=0;memory.trail=[];}
   else memory.stepsWithoutProgress++;
   return event;
 }
 // Search uses observed targets and known traversable cells, never a hidden target's coordinates.
 export function stepSimulation(run) {
   if(run.phase!=='running')throw new Error('This simulation has finished. Start a new run.');
+  if(smokeStopRequired(run))return act(run,'stop',null,'simulation_tick',{reason:'smoke_policy'});
   const options=run.specification.simulationOptions;
   if(run.autonomousSteps>=options.stepLimit)
     return act(run,'stop',null,'simulation_tick',{reason:'step_limit'});
   run.autonomousSteps++;
   const perception=observe(run), robot=run.room.robot;
   if(run.returning||(run.confirmed.length&&options.searchGoal==='first')) return returnStep(run);
-  const pending=run.observedObjects.filter(o => o.type==='fire_picture' && !run.confirmed.includes(o.id));
+  const pending=pendingTargets(run);
   const photo=pending.find(o=>perception.objects.some(seen=>seen.id===o.id)&&Math.abs(o.x-robot.x)+Math.abs(o.y-robot.y)<=1);
   const scan=scanTurn(run,pending);
   if(scan&&(!photo||(run.room.smoke&&run.thoroughness==='high')))

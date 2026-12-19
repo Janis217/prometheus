@@ -7,6 +7,30 @@ import com.google.gson.*;
 import ch.zhaw.prometheus.model.Storage;
 
 class SavedMissionDetailsTest {
+    @Test void smokeScheduleAndResponseRoundTripWhileLegacyMissionsContinue() {
+        var doc=room();
+        var layout=doc.getAsJsonObject("room");
+        layout.addProperty("smokeAfter",4);
+        assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(doc)));
+        layout.addProperty("smoke",false);
+        var input=details(doc);
+        var intent=new SavedMissionDetails.MissionIntent(1d,input.room().id(),2d,"Find printed fire indicator",
+                "chair",new SavedMissionDetails.Preferences("high","balanced","balanced"),
+                new SavedMissionDetails.HardConstraints(false,false,true));
+        var storage=new Storage();
+        SavedMissionDetails.write(storage,new SavedMissionDetails.Input(input.name(),input.room(),null,intent),1);
+        var saved=SavedMissionDetails.read(storage.toMap());
+        assertTrue(saved.intent().hardConstraints().stopOnSmoke());
+        assertEquals(doc,JsonParser.parseString(saved.room().configuration()));
+        var meta=storage.toMap().get(SavedMissionDetails.KEY).getAsJsonObject().deepCopy();
+        meta.getAsJsonObject("intent").getAsJsonObject("hardConstraints").remove("stopOnSmoke");
+        storage.put(SavedMissionDetails.KEY,meta);
+        assertFalse(SavedMissionDetails.read(storage.toMap()).intent().hardConstraints().stopOnSmoke());
+        for(String invalid:new String[]{"0","513","1.5","null","\"2\""}) {
+            layout.add("smokeAfter",JsonParser.parseString(invalid));
+            assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(doc)));
+        }
+    }
     @Test void startingDoorToolsRoundTripAndLegacyMissionsLeaveThemAtEntry() {
         var input=details(room());var storage=new Storage();
         var options=new SavedMissionDetails.SimulationOptions(1,"first","photo","open_unlocked",100,true);
@@ -47,7 +71,7 @@ class SavedMissionDetailsTest {
           {"id":"object-3","type":"table","x":2,"y":2},
           {"id":"object-4","type":"fire_picture","x":1,"y":2,"candidatePositions":[{"x":1,"y":2},{"x":1,"y":3}]},
           {"id":"object-5","type":"picture","x":2,"y":3},
-          {"id":"object-6","type":"window","x":3,"y":0},
+          {"id":"object-6","type":"window","x":3,"y":0,"side":"north"},
           {"id":"object-7","type":"wall","x":3,"y":3},
           {"id":"object-8","type":"door","x":2,"y":1,"locked":false,"open":true},
           {"id":"object-9","type":"door","x":3,"y":1,"locked":true,"open":false,"toolsCanOpen":true,"opensToward":"west"},
@@ -106,6 +130,7 @@ class SavedMissionDetailsTest {
         assertEquals(room(),JsonParser.parseString(SavedMissionDetails.validateConfiguration(document.toString())));
         var invalidWindow=room();
         var window=invalidWindow.getAsJsonObject("room").getAsJsonArray("objects").get(5).getAsJsonObject();
+        window.remove("side"); // Legacy boundary slot on the inner leg of the L.
         window.addProperty("y",5);
         assertDoesNotThrow(()->SavedMissionDetails.validateConfiguration(invalidWindow.toString()));
         window.addProperty("x",2);
@@ -156,5 +181,31 @@ class SavedMissionDetailsTest {
             document.getAsJsonObject("room").add("obstacleMoves",JsonParser.parseString(schedule));
             assertThrows(IllegalArgumentException.class,()->SavedMissionDetails.validate(details(document)));
         }
+    }
+
+    @Test void customRoomPreservesEquipmentAndRejectsFloatingOrDuplicateWindowFaces() {
+        var doc = JsonParser.parseString("""
+            {"format":"prometheus.room-scenario","version":1,"room":{"schemaVersion":1,"shape":"custom",
+            "width":9,"height":4,"revision":4,"smoke":false,"sightRange":3,"robot":{"x":0,"y":0,"heading":1},"objects":[
+            {"id":"object-1","type":"window","x":0,"y":0,"side":"north"},
+            {"id":"object-2","type":"window","x":1,"y":2,"side":"east"},
+            {"id":"object-3","type":"wall","x":2,"y":2},
+            {"id":"object-4","type":"extinguisher","x":1,"y":2,"candidatePositions":[{"x":1,"y":2},{"x":8,"y":3}]}]}}
+            """).getAsJsonObject();
+        assertEquals(doc, JsonParser.parseString(SavedMissionDetails.validateConfiguration(doc.toString())));
+        var room = doc.getAsJsonObject("room");
+        var objects = room.getAsJsonArray("objects");
+        var pane = objects.get(1).getAsJsonObject();
+        pane.addProperty("side", "west");
+        assertThrows(IllegalArgumentException.class, () -> SavedMissionDetails.validate(details(doc)));
+        pane.addProperty("side", "east");
+        room.addProperty("sightRange", 17);
+        assertThrows(IllegalArgumentException.class, () -> SavedMissionDetails.validate(details(doc)));
+        room.addProperty("sightRange", 3);
+        room.addProperty("revision", 5);
+        var duplicate = pane.deepCopy();
+        duplicate.addProperty("id", "object-5");
+        objects.add(duplicate);
+        assertThrows(IllegalArgumentException.class, () -> SavedMissionDetails.validate(details(doc)));
     }
 }

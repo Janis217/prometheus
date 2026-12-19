@@ -1,8 +1,8 @@
-import {roomIcon,drawRoomIcon,doorLegend} from './room-icons.js?v=kit-8';
-import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=kit-8';
-import {parseScenario,scenarioDocument} from './room-artifacts.js?v=kit-8';
-import {inside,simulationOptions} from './room-simulation.js?v=route-9';
-import {fireCandidateAt} from './room-world.js?v=kit-8';
+import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-17';
+import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=nearby-17';
+import {parseScenario,scenarioDocument} from './room-artifacts.js?v=nearby-17';
+import {inside,simulationOptions} from './room-simulation.js?v=nearby-17';
+import {floorAt,windowsAt,candidateAt} from './room-world.js?v=nearby-17';
 
 export function savedRoomSelection(storage,id,revision){
   const saved=loadLibraryRoom(storage,id,revision);
@@ -21,20 +21,23 @@ export function renderRoomPreview(root,selected){
   root.replaceChildren();if(!selected)return;
   const room=parseScenario(selected.configuration);
   const title=document.createElement('p');title.className='small';
-  title.textContent=`${selected.name} · room revision ${selected.revision} · ${room.shape.replaceAll('_',' ')} · smoke ${room.smoke?'on':'off'} · robot facing ${['north','east','south','west'][room.robot.heading]}`;
+  const visibility=room.smoke?'from start':room.smokeAfter?`after action ${room.smokeAfter}`:'off';
+  title.textContent=`${selected.name} · room revision ${selected.revision} · ${room.shape.replaceAll('_',' ')} · ${room.width} × ${room.height} m · smoke ${visibility}${room.sightRange?` · sight range ${room.sightRange} m`:""} · robot facing ${['north','east','south','west'][room.robot.heading]}`;
   const grid=document.createElement('div');grid.setAttribute('aria-label','Selected room preview');
   grid.style.cssText=`display:grid;grid-template-columns:repeat(${room.width},minmax(0,1fr));gap:3px;max-width:24rem;margin-bottom:1rem`;
   for(let y=0;y<room.height;y++)for(let x=0;x<room.width;x++){
     const cell=document.createElement('span');
-    const object=room.objects.find(o=>o.x===x&&o.y===y),robot=room.robot.x===x&&room.robot.y===y;
-    const candidate=!object&&fireCandidateAt(room,x,y);
+    const object=floorAt(room,x,y),robot=room.robot.x===x&&room.robot.y===y;
+    const candidate=!object&&candidateAt(room,x,y);
     cell.style.cssText='position:relative;min-width:0;aspect-ratio:1;display:grid;place-items:center;border:1px solid #9aadb8;border-radius:3px;background:#edf4fa;color:#192c36';
     cell.style.visibility=inside(room,x,y)?'visible':'hidden';
+    drawWalls(cell,room,x,y);
     drawRoomIcon(cell,roomIcon(object,candidate||object?.candidatePositions),robot?room.robot.heading:null);
     const doorState=object?.type!=='door'?'':object.randomizeOnStart?', random at run start'
       :`, ${object.locked?'locked':'unlocked'}, ${object.open?'open':'closed'}`;
     const randomTile=object?.type==='random_obstacle'?`random obstacle tile, possible outcomes ${object.outcomes.join(', ')}`:null;
-    cell.title=`${x}, ${y}: ${robot?'robot':randomTile??object?.type??(candidate?'fire picture candidate':'empty')}${doorState}`;
+    cell.title=`${x}, ${y}: ${robot?'robot':randomTile??object?.type??(candidate?candidate.type.replaceAll('_',' ')+' candidate':'empty')}${doorState}`;
+    cell.title+=drawWindows(cell,windowsAt(room,x,y).map(o=>o.side));
     cell.setAttribute('role','img');cell.setAttribute('aria-label',cell.title);
     grid.append(cell);
   }
@@ -54,7 +57,7 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
     <button type="button" class="btn btn-outline-ink btn-sm my-2" data-testid="mission-rooms-refresh">Refresh rooms</button>
     <div data-testid="mission-room-preview"></div>
     <fieldset data-testid="mission-simulation-controls"><legend class="h6">Simulation instructions</legend>
-      <label class="form-label d-block">Search goal<select class="form-select" data-option="searchGoal"><option value="first">First fire picture</option><option value="all">All reachable fire pictures</option></select></label>
+      <label class="form-label d-block">Search goal<select class="form-select" data-option="searchGoal"><option value="first">First match</option><option value="all">All reachable matches</option></select></label>
       <label class="form-label d-block">Evidence<select class="form-select" data-option="evidence"><option value="photo">Simulated photo</option><option value="observation">Observation only</option></select></label>
       <label class="form-label d-block">Doors<select class="form-select" data-option="doors"><option value="open_unlocked">Try opening doors</option><option value="avoid_closed">Avoid closed doors</option></select></label>
       <label class="form-label d-block">Door tools<select class="form-select" data-option="startWithDoorTools"><option value="false">Fetch from entry if needed</option><option value="true">Carry from start</option></select></label>
