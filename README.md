@@ -1,63 +1,347 @@
 # PROMETHEUS
 
-PROMETHEUS is an event-driven Java framework for building multimodal digital
-agents with explicit state-machine control, a developing regulation layer, and
-structured behaviour output.
+<a name="valerian-mission-simulator"></a>
 
-## Valerian mission simulator
+![Valerian robot mission simulator. An inspection robot follows a route through a room with a window, fire picture and first aid kit.](.doc/figures/Valerian/simulator/valerian.svg)
 
-Build a room, give a simulated robot a search mission in English, and watch it
-map the space, collect evidence and try to return to its starting tile. You can
-see the whole room while the robot works from its own observations. Change one
-condition, such as a locked door or the moment smoke appears, and run the same
-search again to see what changes.
+**Build a room, give the robot a mission in English, and watch it decide where to go.**
 
-[First mission](#run-your-first-mission) · [Local setup](#set-up-valerian-locally) ·
-[Room builder](#build-a-room) · [Mission options](#configure-a-mission) ·
-[Example prompts](#example-prompts) · [Results and exports](#read-the-results) ·
-[PROMETHEUS framework](#why)
+Valerian simulates indoor searches in your browser. Move a chair into the
+robot’s path, introduce smoke mid-search or ask it to check the surroundings
+of every object it finds.
 
-### Run your first mission
+[First mission](#run-your-first-mission) · [Room builder](#build-a-room) ·
+[Mission options](#configure-a-mission) · [Prompts](#example-prompts) ·
+[Reports](#read-the-results) · [Setup](#set-up-valerian-locally) · [Framework](#why)
 
-You need a running Valerian server and a mission access code. If you have a
-fresh checkout, follow [local setup](#set-up-valerian-locally) first. The links
-below use the default local address. If someone hosts Valerian for you, use
-their address throughout.
+**Can you spot the fire extinguisher?** Look in the top-right corner of the
+operator’s view. The robot has mapped 29 of 54 tiles. The closed door still
+hides the entire right side of the room from it.
 
-1. Open [Valerian](http://localhost:8080/valerian/) and choose **Create simulation room**.
-   Leave the first tab open.
-2. Download [nearby-windows.json](.doc/nearby-windows.json) using GitHub’s
-   **Download raw file** button, or use the file from your checkout. In the
-   room builder, choose **Import room JSON** and select the file.
-3. Enter `Window check` under **Room name** and click **Save new room**.
-4. Return to the first tab and choose **Start a mission**. Enter your access
-   code if prompted and click **Continue**.
-5. Under **Choose your room**, select `Window check` in **Saved room**. Use
-   **Refresh rooms** if needed. Name the mission `Inspect both pictures`.
-6. Paste this into **Mission chat** and click **Send**.
+<picture>
+  <source media="(max-width: 600px)" srcset=".doc/figures/Valerian/simulator/supply-room-maps-mobile.png">
+  <img src=".doc/figures/Valerian/simulator/supply-room-maps.png" alt="Valerian player showing the full supply room alongside the robot’s incomplete map. A dashed route heads south from the robot.">
+</picture>
 
-   > Find all fire pictures. Report what's around each one and check for windows within 2 tiles. Return to the start.
+Green tiles are in sight. Blue tiles are remembered. Dark tiles are still
+unknown. The dashed line shows where the robot plans to go next.
+[Try this supply room](#example-prompts) with the door open, closed or locked.
 
-7. Check **Review mission**. You should see a printed fire indicator as the
-   target, **All reachable findings**, **Observation only**, a radius of two
-   tiles and a window check. Choose **Save mission**.
-8. Click **Run simulation**. In the player tab, click **Start**. After the
-   robot returns, look under **Surroundings by finding**.
+## Run your first mission
 
-| Fire picture | Window within two tiles? | What else should appear? |
+**Which fire picture has a window nearby?** Find out with a 5 × 4
+training room and a single prompt. You’ll need a running Valerian server and
+a mission access code. [Set up a local server](#set-up-valerian-locally) if
+you’re starting from a fresh checkout. The examples work without an AI key.
+
+### 1. Load the training room
+
+1. Download [nearby-windows.json](.doc/nearby-windows.json) with GitHub’s **Download raw file** button or use the file in your checkout.
+2. Open [Valerian](http://localhost:8080/valerian/) and choose **Create simulation room**. The builder opens in a new tab.
+3. Choose **Import room JSON**, select the file, enter `Window check` as the **Room name** and click **Save new room**.
+
+### 2. Give the robot its instructions
+
+Return to the first tab. Choose **Start a mission**, enter your access code if
+prompted and click **Continue**. Select `Window check` under **Saved room**.
+Name the mission `Inspect both pictures`. Paste this into **Mission chat** and click **Send**.
+
+> Find all fire pictures. Report what's around each one and check for windows within 2 tiles. Return to the start.
+
+Check the draft under **Review mission** before you save it.
+
+| Field | Expected value |
+| --- | --- |
+| Target | Printed fire indicator |
+| Search goal | All reachable findings |
+| Evidence | Observation only |
+| Surroundings | Within 2 tiles of each finding |
+| Check for | Window |
+
+The window is a question about each picture. To collect evidence for the
+windows themselves, ask the robot to *find all fire pictures and windows*.
+
+### 3. Run it and check the evidence
+
+Choose **Save mission** → **Run simulation** → **Start**. Watch the robot
+collect an observation at each picture and return to its starting tile.
+
+The green tiles below show the area within two tiles of each picture.
+Each search covers eight tiles. The window sits on the north wall beside
+(3, 0), exactly two tiles east of the first picture and three tiles north of the second.
+
+![Two views of the five-by-four training room. The window is inside the first picture’s two-tile radius and outside the second’s.](.doc/figures/Valerian/simulator/window-radius.svg)
+
+Scroll to **Surroundings by finding** below the maps. The report also identifies
+the alarm near the first picture and the first aid kit near the second.
+
+<picture>
+  <source media="(max-width: 600px)" srcset=".doc/figures/Valerian/simulator/window-report-mobile.png">
+  <img src=".doc/figures/Valerian/simulator/window-report.png" alt="Completed surroundings report. Both areas have eight of eight tiles observed. The first picture has one nearby window and the second has none.">
+</picture>
+
+> **When does the robot know enough to say “No”?** It must have observed
+> every in-range tile inside the room. If some remain unseen and it found
+> no match, it reports **Unknown**. A **Yes** includes the observed count and
+> nearest distance. Distances use straight lines between tile centres.
+
+## Build a room
+
+Open [Rooms](http://localhost:8080/valerian/rooms.html) and choose **New room**.
+Select the **Room shape** first. Changing it clears the layout. Choose an
+object under **Place item** and click a highlighted location.
+
+Each tile is one metre square. The upper-left tile is **(0, 0)**. Move right
+to increase **x**, or down to increase **y**. Hover over a tile to see its coordinates.
+
+**Windows attach to walls.** Choose **Window** to reveal dashed wall segments.
+Click one to add glass or click existing blue glass to remove it. The floor
+stays free for the robot, furniture or another object.
+
+<p align="center">
+  <img src=".doc/figures/Valerian/simulator/window-builder.png" width="594" alt="Supply room in Window mode. Dashed outlines mark available wall faces. Blue panes sit on the outer walls and beside the interior partition.">
+</p>
+
+The purple question marks are possible starting positions. In this room the
+extinguisher can appear on either side of the partition. A closed door can
+change the route even when you repeat the same prompt.
+
+<details>
+<summary><strong>Recreate the first mission’s room by hand</strong></summary>
+
+To recreate the first example, choose **Custom rectangle**, set **Width** to
+5 and **Height** to 4, and keep the robot at (0, 0) facing east. Select an
+item in **Place item**, then click a highlighted location. Place fire pictures
+at (1, 0) and (3, 3), a fire alarm at (2, 1), and a first aid kit at (4, 3).
+Select **Window** and click the dashed **top edge** of (3, 0). Name and save
+the room.
+
+</details>
+
+<details>
+<summary><strong>Room shapes, robot start and every placeable item</strong></summary>
+
+| Control or item | What it does |
+| --- | --- |
+| Room shape | **Square** is 6 × 6. **Rectangle** is 8 × 5. **L-shaped** is 8 × 8 with the lower-right 4 × 4 removed. **Custom rectangle** accepts whole dimensions of 3–12 m per side. |
+| Robot start / Starting direction | Click a free tile to move the entry point. Choose north, east, south or west for the first view. The robot tries to return to this tile before reporting. |
+| Interior wall | Blocks movement and sight. Leave a gap for a passage or place a door in the gap. |
+| Window | Click a dashed perimeter or interior wall segment. The adjoining floor stays available. A corner can have windows on two sides. Click blue glass to remove a window. Windows are inspection targets and cannot be opened or crossed. |
+| Door | Occupies a grid square. A closed door blocks movement and sight. An open door allows passage. Set the options below before placing it. |
+| Fire picture / Non-fire picture | Two distinct flat markers. A fire picture represents a printed indicator. Ordinary pictures let you test whether the robot selects the right type. |
+| Fire alarm / Exit sign | Flat markers the robot can inspect and walk over. |
+| Fire extinguisher / First aid kit / Debris | Occupy floor space and block travel. The robot can inspect them but cannot use or remove them. |
+| Chair / Bin | Light furniture. Moving one to a free neighbouring tile costs two simulated seconds. |
+| Table / Cabinet | Heavy furniture. A successful move takes six simulated seconds. A piece can prove immovable, and a move can damage the object or robot. A tall cabinet also blocks sight. |
+| Random obstacle tile | Select at least two outcomes from empty, chair, table, bin and cabinet. Each run draws one outcome per tile. Remove and replace the tile to change its choices. |
+| Remove object | Click an object or window to erase it. Removing a supporting interior wall also removes its windows. Use **Robot start** to reposition the robot. |
+
+</details>
+
+<details>
+<summary><strong>Doors, lock resistance and swing direction</strong></summary>
+
+| Option | How to use it |
+| --- | --- |
+| Door state | Choose **Closed, unlocked**, **Open**, **Locked** or **Random at run start**. Random doors start open, closed and unlocked, or locked. A randomly locked door accepts tools. |
+| Door opens toward | **Unspecified** allows any approach. A compass direction sets the swing axis. For an east-opening door, the robot pulls from the east or pushes from the west. It cannot open it from the north or south. |
+| Tools can open this lock | Available for a fixed locked door. Check it for a lock the robot can open with tools. Leave it clear to test a resistant lock. Mission rules still determine whether the robot may try. |
+
+</details>
+
+<details>
+<summary><strong>Camera range, smoke, random positions and scheduled moves</strong></summary>
+
+| Option | How to use it |
+| --- | --- |
+| Clear-air sight (m) | Leave blank for unlimited range or set 1–16 m. The camera sees the forward half of the room within range, subject to walls, cabinets and closed doors. |
+| Smoke from start | Limits vision to the current tile and one tile directly ahead. The robot retains its map when visibility changes. |
+| Smoke after action | In a clear room, enter 1–512 or leave blank for no change. Smoke begins **after** the numbered action and lasts for the rest of the run. The initial observation is action 1. |
+| Random starting positions | Place a picture, alarm, sign, extinguisher, first aid kit or debris. Expand the section, select the object, enter free candidate coordinates and click **Add candidate**. Each run chooses one reserved tile, including the original. |
+| Scheduled obstacle moves | Select a chair or table, enter **Before action** (1–512) and destination x/y, then **Add move**. Up to 32 moves repeat on each run. A piece can move once per action. An occupied destination leaves it in place. |
+
+Try putting a chair in the robot’s path just before it moves. Choose a chair
+in **Scheduled obstacle moves**, enter the action number and destination, then
+click **Add move**. Watch the timeline for a blocked move and a new route.
+
+</details>
+
+<details>
+<summary><strong>Save, revise, copy or share a room</strong></summary>
+
+Give the room a name of 1–80 characters. **Save new room**
+creates its first revision. **Open saved room** loads the latest revision.
+**Save new revision** keeps earlier versions, while **Save as new room** makes
+an independent copy. Save or export before starting over or opening another layout.
+
+Rooms live in the current browser profile at the current server address.
+`localhost` and `127.0.0.1` have separate libraries. Use **Export room JSON**
+and **Import room JSON** to transfer layouts (up to 64 KB), then save the
+imported room. If saving is unavailable, use a current browser on localhost
+or HTTPS with storage and Web Locks available.
+
+</details>
+
+## Configure a mission
+
+Start with **what to find**, **how many matches** and **what to record**.
+Add a rule when it matters. For example, “Photograph every first aid kit”
+sets the target, coverage and evidence. “Skip locked doors” changes which
+routes the robot may use.
+
+1. Choose **Start a mission**, select a saved room and check its preview. Give the mission a name of 1–80 characters. Changing rooms starts a fresh draft.
+2. Expand **Simulation settings** to set defaults. Instructions in **Mission chat** take precedence over defaults. Click **Send**.
+3. Answer any clarification, use a suggested answer or send a correction. Read **Review mission** before choosing **Save mission**.
+4. Choose **Run simulation** and press **Start** in the player tab.
+
+| Setting | Default | Other choices and effects |
 | --- | --- | --- |
-| (1, 0) | **Yes**. The window is two tiles east, on the north wall at (3, 0). | A fire alarm to the southeast. |
-| (3, 3) | **No**. The same window is three tiles away. | A first aid kit one tile east. |
+| Search goal | First match | **All reachable matches** continues after each finding. With several target types, **First match** stops collecting evidence after the first match of any requested type. |
+| Evidence | Simulated photo | **Observation only** records a written finding. A simulated photo has an evidence ID. Both choices support surroundings reports. |
+| Doors | Try opening doors | **Avoid closed doors** keeps all closed doors shut. Already open doors remain usable. |
+| Door tools | Fetch from entry if needed | **Carry from start** avoids a trip back to the entry for tools. Carrying them does not override restrictions or guarantee a lock will open. |
+| Autonomous step limit | 512 | Choose 1–512. Each autonomous action uses one step, including the return and report. The initial observation counts for room schedules separately. A short budget can end a run away from the entry. |
 
-The robot records two findings. The window is a question about each picture.
-To collect evidence for windows themselves, ask it to **find all fire pictures
-and windows**.
+<details>
+<summary><strong>Chat options for targets, nearby objects, locks and smoke</strong></summary>
 
-### Set up Valerian locally
+- **Targets.** Combine any of the pictures, signs, equipment, debris, furniture,
+  doors and windows above. All target types share one search goal and evidence
+  choice. The robot can report on nearby interior walls too.
+- **Surroundings.** Ask what is around each finding or name specific objects
+  to count. The default radius is 2 tiles, “adjacent” means 1, and a single
+  radius of 1–16 tiles applies to the whole mission. Asking for a report
+  implies observations unless you choose photos.
+- **Locks.** “Skip locked doors” still allows the robot to open unlocked doors
+  when permitted. “Allow tools for locked doors” lets it try the toolkit.
+- **Smoke.** The default is to continue with limited vision. “Stop if smoke
+  appears” ends the run in place and preserves existing evidence, including
+  during the return. Set the smoke event in the room builder.
+
+</details>
+
+<details>
+<summary><strong>Speed, thoroughness, carefulness and AI movement instructions</strong></summary>
+
+- **Speed.** Low, balanced and high cost 2, 1 and 0.5 simulated seconds per
+  move or quarter turn. High is the default. These costs influence route
+  selection and elapsed simulation time. Playback runs at a fixed pace.
+- **Thoroughness.** In smoke, low limits exploration scans to two directions,
+  balanced (default) checks up to four, and high prioritises finishing the
+  local scan before approaching a sighting.
+- **Carefulness.** Low, balanced (default) and high change how strongly the
+  planner prefers detours over uncertain locks and moving furniture. High
+  can favour a longer route. Damage probabilities stay the same.
+- **Movement instructions (AI pilot).** Give a local rule such as “Follow
+  the left wall.” The pilot chooses among available moves. If a rule leads
+  in circles, the route planner can guide the robot back to unexplored space.
+
+</details>
+
+<details>
+<summary><strong>Reopen or edit a saved mission</strong></summary>
+
+Your mission is saved on the server under your access code. It includes a
+copy of the room revision you selected. Later edits in Rooms leave that copy intact.
+
+Choose **Refresh missions**, select a name under **Saved missions** and click
+**Open saved mission**. Use **Edit mission** to change its instructions or
+select a newer room. Use **Start a new mission** to keep both experiments.
+
+</details>
+
+## Example prompts
+
+Import and save the linked rooms. Run each prompt as a separate mission.
+
+### Search across a partition · [Supply room](.doc/supply-room.json)
+
+> Photograph all windows, fire extinguishers and first aid kits.
+
+Look for six findings across both sides of the room. The four windows stay
+fixed. The extinguisher and kit can change locations each time you press **Start again**.
+
+> Observe the first exit sign. Avoid closed doors. Stop after 80 steps.
+
+The only connecting door starts closed. Replace “Avoid closed doors” with
+“Try opening unlocked doors” and compare how much of the room the robot maps.
+
+> Photograph every first aid kit and check for doors and extinguishers within 3 tiles.
+
+Look for a photo of the kit and a separate count for each nearby object type.
+
+### Distinguish similar objects · [Picture room](.doc/mission-chat-room.json)
+
+> Photograph all fire pictures. Skip locked doors. Use high carefulness.
+
+Check that the robot ignores the ordinary picture. It can photograph both fire
+pictures and still report **Partial results** because it skipped a locked door.
+
+### Change one rule · [Smoke room](.doc/mission-smoke-room.json)
+
+Smoke appears after action 4. The robot can then see only its own tile and
+one tile ahead. Try both instructions on the same layout.
+
+**Stop in place**
+
+> Photograph all fire pictures. Stop if smoke appears.
+
+**Continue the search**
+
+> Photograph all fire pictures. Continue in smoke.
+
+![Two runs of the smoke room. Both take a photo at one second. Smoke appears at two seconds. One robot stops there. The other takes another photo at four seconds and reports at the entry by eight seconds.](.doc/figures/Valerian/simulator/smoke-timeline.svg)
+
+Both runs used the local planner and default speed. The first stopped at
+(2, 0) with one photo. The second returned to (0, 0) with both photos in eight
+simulated seconds. Try adding “Use high thoroughness” to see how extra
+turns affect the elapsed time.
+
+## Read the results
+
+**Why did it open that door?** Check the step in **Robot thinking** to see
+what was visible, what the robot remembered and what it tried. Here the
+robot has explored the left side of the supply room and pushes the door
+open to look beyond the partition.
+
+<picture>
+  <source media="(max-width: 600px)" srcset=".doc/figures/Valerian/simulator/door-decision-mobile.png">
+  <img src=".doc/figures/Valerian/simulator/door-decision.png" alt="Robot thinking at step 18. The route planner sees a closed door at (4, 2), chooses to open it and succeeds with a push.">
+</picture>
+
+The **Step-by-step output** shows each action and its outcome. Expand
+**Result** to inspect the data. Use **Pause** to intervene when a nearby
+obstacle or lock offers a manual action, then **Resume** to continue.
+
+| What you want to keep | Where to save it |
+| --- | --- |
+| A readable account of the route, decisions and findings | **Robot thinking** → **Save report** (HTML) |
+| The exact starting layout for this run, actions, evidence and final state | **Export run report** (JSON) |
+| A reusable room with its random choices and scheduled events | **Rooms** → **Export room JSON** |
+
+Export before reloading or starting again. A new run resets the robot’s
+memory and draws fresh random room choices.
+
+<details>
+<summary><strong>Manual controls and what each outcome means</strong></summary>
+
+While paused, use **Move obstacle** for visible adjacent furniture or
+**Use simulated tools** for a nearby lock when permitted. **Stop** ends the run.
+
+- **Completed** means the robot returned and reported its findings. Check the report for any requested type without evidence.
+- **Partial results** indicate coverage was limited or the run was interrupted after collecting evidence.
+- **Blocked** means a restriction, obstacle or step limit prevented progress before evidence was collected.
+- **No finding** means the search ended without evidence.
+- **Stopped** appears after an operator stop or a smoke stop before any findings.
+
+</details>
+
+## Set up Valerian locally
 
 The simulator uses **JDK 21**, **MySQL**, the included Maven Wrapper and a
-current browser. The room editor works before you enter a code. Saving and
-running missions requires the application server, database and access code.
+current browser. For a hosted instance, use your host’s address in place of
+`localhost:8080`. You can build rooms before entering a code. You need the
+server, database and access code to save and run missions.
 
 1. Create a MySQL database named `prometheus` and give your application user
    access to it. Spring creates or updates the tables on startup.
@@ -76,7 +360,7 @@ running missions requires the application server, database and access code.
 5. [Run the first mission](#run-your-first-mission).
 
 **Local mode** works without a model key. Leave model credentials unset and
-use short English commands like the examples below. A built-in parser fills
+use short English commands like the [example prompts](#example-prompts). A built-in parser fills
 the draft and the browser plans the route.
 
 **Optional AI mode** supports freer phrasing, follow-up questions and movement
@@ -88,159 +372,8 @@ can choose among permitted actions using the robot’s observations and map.
 The simulator checks each action and can take a single available step locally.
 Provider calls may incur charges.
 
-### Build a room
-
-Open [Rooms](http://localhost:8080/valerian/rooms.html) and choose **New room**.
-Set **Room shape** first. Changing the shape clears the layout. Each square
-measures one metre on each side. Coordinates start at **(0, 0)** in the upper
-left. **x** increases to the right (east) and **y** increases down (south).
-Hover over a square to read its coordinates.
-
-To recreate the first example, choose **Custom rectangle**, set **Width** to
-5 and **Height** to 4, and keep the robot at (0, 0) facing east. Select an
-item in **Place item**, then click a highlighted location. Place fire pictures
-at (1, 0) and (3, 3), a fire alarm at (2, 1), and a first aid kit at (4, 3).
-Select **Window** and click the dashed **top edge** of (3, 0). Name and save
-the room.
-
-#### Layout and objects
-
-| Control or item | What it does |
-| --- | --- |
-| Room shape | **Square** is 6 × 6. **Rectangle** is 8 × 5. **L-shaped** is 8 × 8 with the lower-right 4 × 4 removed. **Custom rectangle** accepts whole dimensions of 3–12 m per side. |
-| Robot start / Starting direction | Click a free tile to move the entry point. Choose north, east, south or west for the first view. The robot tries to return to this tile before reporting. |
-| Interior wall | Blocks movement and sight. Leave a gap for a passage or place a door in the gap. |
-| Window | Click a dashed perimeter or interior wall segment. The adjoining floor stays available. A corner can have windows on two sides. Click blue glass to remove a window. Windows are inspection targets and cannot be opened or crossed. |
-| Door | Occupies a grid square. A closed door blocks movement and sight. An open door allows passage. Set the options below before placing it. |
-| Fire picture / Non-fire picture | Two distinct flat markers. A fire picture represents a printed indicator. Ordinary pictures let you test whether the robot selects the right type. |
-| Fire alarm / Exit sign | Flat markers the robot can inspect and walk over. |
-| Fire extinguisher / First aid kit / Debris | Occupy floor space and block travel. The robot can inspect them but cannot use or remove them. |
-| Chair / Bin | Light furniture. Moving one to a free neighbouring tile costs two simulated seconds. |
-| Table / Cabinet | Heavy furniture. A successful move takes six simulated seconds. A piece can prove immovable, and a move can damage the object or robot. A tall cabinet also blocks sight. |
-| Random obstacle tile | Select at least two outcomes from empty, chair, table, bin and cabinet. Each run draws one outcome per tile. Remove and replace the tile to change its choices. |
-| Remove object | Click an object or window to erase it. Removing a supporting interior wall also removes its windows. Use **Robot start** to reposition the robot. |
-
-#### Doors, visibility and changes during a run
-
-| Option | How to use it |
-| --- | --- |
-| Door state | Choose **Closed, unlocked**, **Open**, **Locked** or **Random at run start**. Random doors start open, closed and unlocked, or locked. A randomly locked door accepts tools. |
-| Door opens toward | **Unspecified** allows any approach. A compass direction sets the swing axis. For an east-opening door, the robot pulls from the east or pushes from the west. It cannot open it from the north or south. |
-| Tools can open this lock | Available for a fixed locked door. Check it for a lock the robot can open with tools. Leave it clear to test a resistant lock. Mission rules still determine whether the robot may try. |
-| Clear-air sight (m) | Leave blank for unlimited range or set 1–16 m. The camera sees the forward half of the room within range, subject to walls, cabinets and closed doors. |
-| Smoke from start | Limits vision to the current tile and one tile directly ahead. The robot retains its map when visibility changes. |
-| Smoke after action | In a clear room, enter 1–512 or leave blank for no change. Smoke begins **after** the numbered action and lasts for the rest of the run. The initial observation is action 1. |
-| Random starting positions | Place a picture, alarm, sign, extinguisher, first aid kit or debris. Expand the section, select the object, enter free candidate coordinates and click **Add candidate**. Each run chooses one reserved tile, including the original. |
-| Scheduled obstacle moves | Select a chair or table, enter **Before action** (1–512) and destination x/y, then **Add move**. Up to 32 moves repeat on each run. A piece can move once per action. An occupied destination leaves it in place. |
-
-**Save and reuse.** Give the room a name of 1–80 characters. **Save new room**
-creates its first revision. **Open saved room** loads the latest revision.
-**Save new revision** keeps earlier versions, while **Save as new room** makes
-an independent copy. Save or export before starting over or opening another layout.
-
-Rooms live in the current browser profile at the current server address.
-`localhost` and `127.0.0.1` have separate libraries. Use **Export room JSON**
-and **Import room JSON** to transfer layouts (up to 64 KB), then save the
-imported room. If saving is unavailable, use a current browser on localhost
-or HTTPS with storage and Web Locks available.
-
-### Configure a mission
-
-1. Choose **Start a mission**, select a saved room and check the preview.
-   Enter a **Mission name** of 1–80 characters. Changing rooms starts a fresh draft.
-2. Expand **Simulation settings** to choose defaults. In **Mission chat**,
-   say what to find, how many matches to record and what evidence you want.
-   Add constraints or a surroundings question. Explicit instructions in the
-   draft take precedence over defaults.
-3. Click **Send**. Answer any clarification, choose a suggested answer or
-   send a correction such as “Skip locked doors.” The draft stays in this tab.
-   Check the effective settings under **Review mission** before saving.
-4. Choose **Save mission**, then **Run simulation** and **Start**. A saved
-   mission is stored on the server under your access code and contains a copy
-   of the selected room revision. Changes in Rooms leave that copy intact.
-5. To reuse a mission under the same access code, choose **Refresh missions**,
-   select it under **Saved missions** and click **Open saved mission**.
-   Use **Edit mission** to revise it or **Start a new mission** for a separate experiment.
-
-#### Simulation settings
-
-| Setting | Default | Other choices and effects |
-| --- | --- | --- |
-| Search goal | First match | **All reachable matches** continues after each finding. With several target types, **First match** stops collecting evidence after the first match of any requested type. |
-| Evidence | Simulated photo | **Observation only** records a written finding. A simulated photo has an evidence ID. Both choices support surroundings reports. |
-| Doors | Try opening doors | **Avoid closed doors** keeps all closed doors shut. Already open doors remain usable. |
-| Door tools | Fetch from entry if needed | **Carry from start** avoids a trip back to the entry for tools. Carrying them does not override restrictions or guarantee a lock will open. |
-| Autonomous step limit | 512 | Choose 1–512. Each autonomous action uses one step, including the return and report. The initial observation counts for room schedules separately. A short budget can end a run away from the entry. |
-
-#### Choices you can add in chat
-
-- **Targets.** Combine any of the pictures, signs, equipment, debris, furniture,
-  doors and windows above. All target types share one search goal and evidence
-  choice. The robot can report on nearby interior walls too.
-- **Surroundings.** Ask what is around each finding or name specific objects
-  to count. The default radius is 2 tiles, “adjacent” means 1, and a single
-  radius of 1–16 tiles applies to the whole mission. Asking for a report
-  implies observations unless you choose photos.
-- **Locks.** “Skip locked doors” still allows the robot to open unlocked doors
-  when permitted. “Allow tools for locked doors” lets it try the toolkit.
-- **Smoke.** The default is to continue with limited vision. “Stop if smoke
-  appears” ends the run in place and preserves existing evidence, including
-  during the return. Set the smoke event in the room builder.
-- **Speed.** Low, balanced and high cost 2, 1 and 0.5 simulated seconds per
-  move or quarter turn. High is the default. These costs influence route
-  selection and elapsed simulation time. Playback runs at a fixed pace.
-- **Thoroughness.** In smoke, low limits exploration scans to two directions,
-  balanced (default) checks up to four, and high prioritises finishing the
-  local scan before approaching a sighting.
-- **Carefulness.** Low, balanced (default) and high change how strongly the
-  planner prefers detours over uncertain locks and moving furniture. High
-  can favour a longer route. Damage probabilities stay the same.
-- **Movement instructions (AI pilot).** Give a local rule such as “Follow
-  the left wall.” The pilot chooses among available moves. If a rule leads
-  in circles, the route planner can guide the robot back to unexplored space.
-
-### Example prompts
-
-Import and save the linked layout, then try each prompt as a separate mission.
-
-| Room | Prompt | What to watch |
-| --- | --- | --- |
-| [Supply room](.doc/supply-room.json) | Photograph all windows, fire extinguishers and first aid kits. | Look for four wall windows and two pieces of equipment. Run again to see possible changes in equipment locations. |
-| [Supply room](.doc/supply-room.json) | Observe the first exit sign. Avoid closed doors. Stop after 80 steps. | The connecting door cuts off the sign. Try again with “Try opening unlocked doors.” |
-| [Supply room](.doc/supply-room.json) | Photograph every first aid kit and check for doors and extinguishers within 3 tiles. | The kit gets a photo. Doors and extinguishers appear in its surroundings report when seen in range. |
-| [Picture room](.doc/mission-chat-room.json) | Photograph all fire pictures. Skip locked doors. Use high carefulness. | Check that the ordinary picture is excluded. Skipping the lock can produce a partial report even after both fire pictures are found. |
-| [Smoke room](.doc/mission-smoke-room.json) | Photograph all fire pictures. Stop if smoke appears. | Smoke begins after action 4. Check which evidence was collected before the stop. |
-| [Smoke room](.doc/mission-smoke-room.json) | Photograph all fire pictures. Continue in smoke. Use high thoroughness. | Compare the scan directions, findings and elapsed time with the previous run. |
-
-### Read the results
-
-**Operator overview** shows the room. **Robot map** shows what the robot has
-seen and remembers. The robot moves one tile at a time, turns in 90° steps
-and replans when a door resists or an obstacle moves. Expand **Result** in
-**Step-by-step output** for the action data, or check **Robot thinking** for
-the map and decision at a particular step.
-
-- **Pause** freezes playback. When available, use **Move obstacle** for visible
-  adjacent furniture or **Use simulated tools** for a nearby lock. Choose
-  **Resume** to continue. **Stop** ends the run. **Start again** resets the
-  robot and draws fresh random room choices.
-- **Surroundings by finding** uses the last observed positions. Distances are
-  straight lines from the finding’s tile centre, including the radius boundary.
-  Windows use the tile beside the wall and retain their wall side. **Yes**
-  gives the observed count and nearest distance. **No** requires every
-  in-room tile in range to have been seen. **Unknown** means no match has
-  been seen and some tiles remain unchecked.
-- **Completed** means the robot returned and reported its findings. Check
-  the report for any requested type without evidence. **Partial results**
-  indicate limited coverage or an interrupted run with evidence. **Blocked**
-  indicates an obstacle or limit prevented progress. **No finding** means
-  the search ended without evidence.
-- **Export run report** downloads JSON with the mission, resolved starting
-  layout, actions, results and final state. **Save report** in **Robot thinking**
-  downloads a readable HTML report. Export before reloading or starting again.
-  Use **Export room JSON** in Rooms for a reusable layout.
-
-#### Troubleshooting
+<details>
+<summary><strong>Troubleshooting access codes, missing rooms and paused runs</strong></summary>
 
 | Symptom | What to check |
 | --- | --- |
@@ -250,6 +383,8 @@ the map and decision at a particular step.
 | The player does not open | Allow the new tab or choose **Open simulation in this tab**. |
 | A run stops after a mission edit | Export the old run if available, choose **Reload mission** and review the new starting state before pressing **Start**. |
 
+</details>
+
 This is a browser simulation. Fire indicators are printed pictures, photos
 are synthetic and commands stay inside the simulated room. The robot cannot
 detect real fires, rescue people, operate equipment or control hardware.
@@ -258,7 +393,13 @@ For more detail, see the [room simulation walkthrough](.doc/valerian-room-simula
 [paired experiments](.doc/mission-chat-evaluation.md) and
 [simulation action contracts](.doc/simulation-action-contract.md).
 
+---
+
 ## Why
+
+PROMETHEUS is an event-driven Java framework for building multimodal digital
+agents with explicit state-machine control, a developing regulation layer, and
+structured behaviour output.
 
 Many agent systems still treat interaction as turn-based chat: a user says
 something and the agent replies. That is too narrow for digital agents that must

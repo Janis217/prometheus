@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="336" viewBox="0 0 960 336" role="img" aria-labelledby="title description">
+  <title id="title">Two local runs in the smoke room</title>
+  <desc id="description">Both robots take a picture at one second. Smoke appears at two seconds. One robot stops. The other takes a second photo at four seconds and reports at the entry by eight seconds.</desc>
+  <defs>
+    <g id="photo">
+      <circle r="20" fill="#f3fbf9" stroke="#143444" stroke-width="3"/>
+      <path d="M-11-6H-5L-3-9H3L5-6H11V8H-11Z" fill="#123441"/>
+      <circle r="4" fill="none" stroke="#f3fbf9" stroke-width="2"/>
+    </g>
+    <pattern id="haze" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <path d="M0 0V12" stroke="#648387" stroke-width="2" opacity=".14"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="336" rx="18" fill="#0c2b38"/>
+  <rect x="372" y="78" width="504" height="193" fill="url(#haze)"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="34" y="49" font-size="18" font-weight="bold" letter-spacing="2" fill="#a3d8d7">SIMULATED TIME</text>
+    <path d="M372 66V267" stroke="#ffc170" stroke-dasharray="6 6" stroke-width="2"/>
+    <text x="370" y="49" font-size="23" font-weight="bold" fill="#ffca86">Smoke appears after action 4</text>
+    <path d="M204 78V270M288 78V270M540 78V270M708 78V270M876 78V270" stroke="#628590" stroke-width="1" opacity=".52"/>
+    <g font-weight="bold" font-size="24" fill="#fcfffa">
+      <text x="34" y="132">Stop</text>
+      <text x="34" y="233">Continue</text>
+    </g>
+    <g fill="#c0d7dc" font-size="20" text-anchor="middle">
+      <text x="204" y="307">0 s</text><text x="288" y="307">1 s</text><text x="372" y="307">2 s</text>
+      <text x="540" y="307">4 s</text><text x="708" y="307">6 s</text><text x="876" y="307">8 s</text>
+    </g>
+    <path d="M204 124H372M204 225H876" stroke="#6ae4bd" stroke-width="6" stroke-linecap="round"/>
+    <g fill="#0c2b38" stroke="#6ae4bd" stroke-width="4">
+      <circle cx="204" cy="124" r="8"/><circle cx="204" cy="225" r="8"/>
+    </g>
+    <use xlink:href="#photo" x="288" y="124"/><use xlink:href="#photo" x="288" y="225"/>
+    <use xlink:href="#photo" x="540" y="225"/>
+    <circle cx="372" cy="124" r="19" fill="#ffc170" stroke="#0c2b38" stroke-width="3"/>
+    <rect x="365" y="117" width="14" height="14" rx="2" fill="#0c2b38"/>
+    <circle cx="876" cy="225" r="19" fill="#6ae4bd" stroke="#0c2b38" stroke-width="3"/>
+    <path d="M867 225l6 6 11-13" stroke="#0c2b38" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="412" y="132" font-size="23" font-weight="bold" fill="#ffca86">1 photo · Stopped at (2, 0)</text>
+    <text x="852" y="202" text-anchor="end" font-size="23" font-weight="bold" fill="#80efd0">2 photos · Back at entry</text>
+  </g>
+</svg>

@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1120" height="432" viewBox="0 0 1120 432" role="img" aria-labelledby="title description">
+  <title id="title">Valerian · Robot mission simulator</title>
+  <desc id="description">An illustrated inspection robot navigates a tiled room with a window, fire picture and first aid kit. A dotted path leads back to the entry.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2=".35">
+      <stop stop-color="#092331"/><stop offset="1" stop-color="#104548"/>
+    </linearGradient>
+    <linearGradient id="floor" x2="0" y2="1">
+      <stop stop-color="#c5e1dc"/><stop offset="1" stop-color="#edf6e9"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#40b6db"/><stop offset="1" stop-color="#adf5fe"/>
+    </linearGradient>
+    <linearGradient id="body" x2="0.8" y2="1">
+      <stop stop-color="white"/><stop offset=".65" stop-color="#eafffb"/><stop offset="1" stop-color="#9fc6c9"/>
+    </linearGradient>
+    <pattern id="grid" width="128" height="58" patternUnits="userSpaceOnUse" x="36" y="12">
+      <path d="M0 0 128 58M128 0 0 58" fill="none" stroke="#90d5cb" stroke-width="1"/>
+    </pattern>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#6fbdb6"/>
+    </pattern>
+    <g id="wheel">
+      <rect x="-8" y="-15" width="17" height="30" rx="8" fill="#0b2936"/>
+      <ellipse cx="9" rx="9" ry="15" fill="#365564"/><ellipse cx="10" rx="5" ry="9" fill="#9ebfbf"/>
+      <ellipse cx="10" rx="2.5" ry="5" fill="#133442"/>
+    </g>
+    <g id="beacon">
+      <path d="M-8 0h16l-2-12a6 6 0 0 0-12 0z" fill="#ffb355"/>
+      <path d="M-9 0H9" stroke="#183848" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="1120" height="432" rx="22" fill="url(#background)"/>
+  <rect x="400" y="4" width="704" height="422" fill="url(#grid)" opacity=".15"/>
+  <rect x="44" y="26" width="320" height="36" fill="url(#dots)" opacity=".25"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <g transform="translate(58 92)">
+      <rect width="27" height="27" rx="7" stroke-width="6" stroke="#74edc4" fill="none" transform="rotate(-12 13 13)"/>
+      <text x="47" y="21" font-size="18" font-weight="bold" letter-spacing="3.5" fill="#8af2cf">PROMETHEUS</text>
+    </g>
+    <text x="51" y="223" font-size="94" font-weight="bold" letter-spacing="-5" fill="#fafdf5">Valerian</text>
+    <text x="56" y="271" font-size="31" letter-spacing="-.7" fill="#d2e7e5">Robot mission simulator</text>
+    <g transform="translate(59 337)" fill="none" stroke="#74edc4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M0-12 13-17 26-12 13-7ZM0-12V2l13 6 13-6v-14M13-7V8"/>
+      <path d="M115-16h21a4 4 0 0 1 4 4V0a4 4 0 0 1-4 4h-12l-8 6V4h-1a4 4 0 0 1-4-4v-12a4 4 0 0 1 4-4ZM118-9h15m-15 6h9"/>
+      <path d="M235-15 254-4 235 7Z"/>
+      <g fill="#e1f3eb" stroke="none" font-size="20" font-weight="bold">
+        <text x="36" y="4">Build</text><text x="150" y="4">Brief</text><text x="263" y="4">Run</text>
+      </g>
+    </g>
+  </g>
+  <!-- Isometric room. Each grid step projects to 64 by 29. -->
+  <path d="m740 144 336 150-272 125-335-153z" fill="#051d2b" opacity=".52"/>
+  <path d="M475 240 804 389 1069 269v15L804 405 475 255Z" fill="#78aaa9"/>
+  <path d="M804 389 1069 269v15L804 405Z" fill="#43898a"/>
+  <path d="M484 244 740 128 1060 273 804 389Z" fill="url(#floor)"/>
+  <path d="M548 215 868 360M612 186 932 331M676 157 996 302M548 273 804 157M612 302 868 186M676 331 932 215M740 360 996 244" fill="none" stroke="#91bab8" stroke-width="1.5"/>
+  <path d="M484 244 740 128 1060 273" fill="none" stroke="#31676d" stroke-width="21" opacity=".16"/>
+  <path d="M484 244V150L740 34v94z" fill="#b9d8d6"/>
+  <path d="M740 34 1060 179v94L740 128Z" fill="#8cbab9"/>
+  <path d="M475 146 740 26 1069 175 1060 179 740 34 484 150Z" fill="#effbf6"/>
+  <path d="M475 146 484 150v94l-9-4z" fill="#658f92"/>
+  <path d="M1060 179 1069 175v94l-9 4z" fill="#cfeae5"/>
+  <path d="M484 239 740 123 1060 268" fill="none" stroke="#6b9f9e" stroke-width="7"/>
+  <!-- Window frame, glass, reflection and sill. -->
+  <g transform="matrix(1 -.453 0 1 526 147)">
+    <rect x="-5" y="-5" width="132" height="65" rx="3" fill="#648f98"/>
+    <rect width="122" height="54" fill="url(#glass)" stroke="#f4fffe" stroke-width="6"/>
+    <path d="M5 46 37 4h12L17 46ZM69 46l32-42h5L75 46Z" fill="#fff" opacity=".5"/>
+    <path d="M61 0v55" stroke="#f3ffff" stroke-width="5"/>
+    <path d="M-7 58h136l9 9H2Z" fill="#fff"/>
+    <path d="M2 67h136v4H2Z" fill="#80acb2"/>
+  </g>
+  <!-- Printed fire indicator. -->
+  <g transform="matrix(1 .453 0 1 795 79)">
+    <rect x="-4" y="4" width="59" height="64" rx="3" fill="#638e91"/>
+    <rect width="59" height="64" rx="3" fill="#fdfcf3" stroke="#214857" stroke-width="4"/>
+    <path d="M29 56C11 56 7 39 19 24q-1 8 4 9C20 22 33 19 28 7c14 9 10 20 13 22l3-7c11 19 3 34-15 34" fill="#f45e37"/>
+    <path d="M29 54C19 53 24 40 30 33q-1 7 5 10c6 7 1 11-6 11" fill="#ffc056"/>
+  </g>
+  <!-- Cabinet with paired handles. -->
+  <path d="m879 208 74-31 85 60-70 31z" fill="#4a8f8c" opacity=".22"/>
+  <g stroke="#7d5840" stroke-linejoin="round" stroke-width="2">
+    <path d="m899 155 33-15 79 36-33 15z" fill="#ffe2aa"/>
+    <path d="M899 155v62l79 36v-62z" fill="#e7a762"/>
+    <path d="m978 191 33-15v62l-33 15z" fill="#ac7146"/>
+    <path d="M939 173v62"/>
+  </g>
+  <path d="M932 195v12m14-6v12" fill="none" stroke="#243e48" stroke-width="4" stroke-linecap="round"/>
+  <path d="M550 244 614 273 678 244 742 273 806 244 870 273" stroke="#0c776c" stroke-dasharray="6 10" stroke-linecap="round" stroke-width="5" fill="none"/>
+  <circle cx="550" cy="244" r="10" fill="#faf8e9" stroke="#0c776c" stroke-width="5"/>
+  <circle cx="870" cy="273" r="23" fill="none" stroke="#17987e" opacity=".6" stroke-width="2"/>
+  <!-- Medical kit -->
+  <g transform="translate(853 234)">
+    <path d="M-17 33 14 19 63 42 32 57Z" fill="#376e6b" opacity=".25"/>
+    <path d="M0 3 16-4 56 14 40 21Z" fill="#45cca3"/>
+    <path d="M40 21 56 14v31l-16 7Z" fill="#075a53"/>
+    <path d="M0 3v31l40 18V21Z" fill="#0b896f"/>
+    <path d="M17 7v-8l15 7v8" stroke="#134b4b" stroke-width="4" fill="none" stroke-linejoin="round"/>
+    <path d="M20 17v21m-10-15 20 9" fill="none" stroke="white" stroke-width="6"/>
+  </g>
+  <!-- Inspection rover -->
+  <g transform="translate(676 241)">
+    <ellipse cx="3" cy="10" rx="61" ry="24" fill="#427e7d" opacity=".32"/>
+    <path d="M-47-21Q-53-4-40 7L-4 24Q4 28 16 22L45 8Q53 3 45-18Z" fill="#153742"/>
+    <use xlink:href="#wheel" x="-43" y="0"/><use xlink:href="#wheel" x="-14" y="13"/><use xlink:href="#wheel" x="35" y="8"/>
+    <path d="M-49-33V-15Q-49-8-39-5L-5 11Q4 15 13 10L45-5Q51-8 51-16V-35Z" fill="#88b9ba" stroke="#1b4852" stroke-width="3"/>
+    <path d="M-45-39-7-55Q0-58 9-54L46-38Q57-32 44-25L14-11Q5-6-5-10L-45-28Q-55-33-45-39" fill="url(#body)" stroke="#214d57" stroke-width="3"/>
+    <path d="m15-3 23-10" stroke="#ffb050" stroke-width="6" stroke-linecap="round"/>
+    <rect x="-12" y="-56" width="24" height="27" rx="8" fill="#204554"/>
+    <path d="M-32-66q0-24 28-25h10q28 1 28 25v15q0 17-28 17h-9q-29 0-29-20Z" fill="url(#body)" stroke="#173c4a" stroke-width="3"/>
+    <use xlink:href="#beacon" x="-14" y="-88"/>
+    <rect x="-18" y="-76" width="52" height="35" rx="14" fill="#0c3040" stroke="#659798" stroke-width="2"/>
+    <g fill="#80ffe4"><rect x="-5" y="-66" width="7" height="15" rx="3.5"/><rect x="17" y="-66" width="7" height="15" rx="3.5"/></g>
+  </g>
+  <g fill="none" stroke="#75e8c2" stroke-width="2" stroke-linecap="round" opacity=".7">
+    <path d="M960 61h14m-7-7v14M510 343h14m-7-7v14M1036 366h14m-7-7v14"/>
+  </g>
+</svg>

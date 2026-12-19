@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="404" viewBox="0 0 960 404" role="img" aria-labelledby="title description">
+  <title id="title">Checking one north-wall window from two fire pictures</title>
+  <desc id="description">Each diagram shows the same five-by-four room. The eight green tiles in each diagram are within two tiles of the highlighted picture. The window at (3, 0) is in range from (1, 0) and out of range from (3, 3).</desc>
+  <defs>
+    <g id="fire">
+      <rect x="-18" y="-18" width="36" height="36" rx="6" fill="#fffdf5" stroke="#1b3746" stroke-width="2.5"/>
+      <path d="M0 14C-11 13-14 4-8-4q0 5 4 5c-2-6 7-9 4-15q9 7 8 15l3-4c5 11-2 17-11 17Z" fill="#eb542c"/>
+      <path d="M0 13Q-6 12 0 3q2 3 4 6 0 4-4 4Z" fill="#ffca55"/>
+    </g>
+    <g id="room">
+      <path d="M60 0v240M120 0v240M180 0v240M240 0v240M0 60h300M0 120h300M0 180h300" stroke="#fff" stroke-width="4"/>
+      <rect width="300" height="240" rx="5" fill="none" stroke="#395869" stroke-width="3"/>
+      <rect x="186" y="-7" width="48" height="14" rx="3" fill="#72daf7" stroke="#164966" stroke-width="3"/>
+      <path d="M210-6V6" stroke="#164966" stroke-width="2.5"/>
+      <g font-size="16" text-anchor="middle" fill="#45606c">
+        <text y="-17"><tspan x="30">0</tspan><tspan x="90">1</tspan><tspan x="150">2</tspan><tspan x="210">3</tspan><tspan x="270">4</tspan></text>
+        <text x="-20" y="36">0</text><text x="-20" y="96">1</text>
+        <text x="-20" y="156">2</text><text x="-20" y="216">3</text>
+      </g>
+      <g transform="translate(30 30)">
+        <rect x="-16" y="-13" width="29" height="26" rx="10" stroke="#1f3a47" stroke-width="3" fill="white"/>
+        <rect x="-10" y="-7" width="19" height="14" rx="5" fill="#1f3a47"/>
+        <path d="M-5-2v4M3-2v4" stroke="#7cf2d5" stroke-width="3" stroke-linecap="round"/>
+        <path d="M14-7 22 0 14 7Z" stroke="#1f3a47" stroke-width="2.5" fill="#f3ae42"/>
+      </g>
+      <g transform="translate(150 90)">
+        <rect x="-15" y="-15" width="30" height="30" rx="5" stroke="#273d4c" stroke-width="2.5" fill="#d33e32"/>
+        <circle r="9" stroke="#feeab1" stroke-width="3" fill="#273d4c"/><circle r="4" fill="#ee6e3c"/>
+      </g>
+      <g transform="translate(270 210)">
+        <path d="M-6-10v-7H6v7" stroke="#123b44" stroke-width="3" fill="none"/>
+        <rect x="-17" y="-12" width="34" height="26" rx="5" fill="#147c60" stroke="#123b44" stroke-width="2.5"/>
+        <path d="M0-7V9M-8 1H8" stroke="#fff" stroke-width="5"/>
+      </g>
+    </g>
+  </defs>
+  <rect width="960" height="404" rx="18" fill="#f4f8f7"/>
+  <path d="M480 32V372" stroke="#c6d6d6" stroke-width="2"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <g font-size="24" font-weight="bold" fill="#143346" text-anchor="middle">
+      <text x="240" y="42">Fire picture at (1, 0)</text>
+      <text x="720" y="42">Fire picture at (3, 3)</text>
+    </g>
+    <g transform="translate(95 93)">
+      <rect width="300" height="240" fill="#e1eaec" rx="5"/>
+      <path d="M0 0H240V60H180V120H120V180H60V120H0Z" fill="#a2e3c8"/>
+      <use xlink:href="#room"/>
+      <use xlink:href="#fire" x="90" y="30"/>
+      <use xlink:href="#fire" x="210" y="210" opacity=".48"/>
+      <path d="M113 30H210V12" fill="none" stroke="#09694e" stroke-width="3" stroke-dasharray="6 5"/>
+      <circle cx="210" cy="30" r="6" fill="#09694e"/>
+      <text x="150" y="286" text-anchor="middle" font-size="23" font-weight="bold" fill="#07654d">Yes · 2 tiles east</text>
+    </g>
+    <g transform="translate(575 93)">
+      <rect width="300" height="240" fill="#e1eaec" rx="5"/>
+      <path d="M180 60H240V120H300V240H60V180H120V120H180Z" fill="#a2e3c8"/>
+      <use xlink:href="#room"/>
+      <use xlink:href="#fire" x="90" y="30" opacity=".48"/>
+      <use xlink:href="#fire" x="210" y="210"/>
+      <path d="M210 186V12" fill="none" stroke="#8d4815" stroke-width="3" stroke-dasharray="6 5"/>
+      <circle cx="210" cy="30" r="6" fill="#8d4815"/>
+      <text x="150" y="286" text-anchor="middle" font-size="23" font-weight="bold" fill="#8d4815">No · 3 tiles north</text>
+    </g>
+  </g>
+</svg>
