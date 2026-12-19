@@ -1,11 +1,65 @@
 # Task specification and room simulation
 
+For the current player, start with the [first mission tutorial](../README.md#run-your-first-mission)
+and the [room and object reference](../README.md#build-a-room). This document
+also covers the developer cockpit and older task workflows.
+
+## Check the surroundings of each finding
+
+Import [the two-picture example](nearby-windows.json) in the room builder,
+save it and select it in Mission chat. Try this request.
+
+> Find all fire pictures. Report what's around each one and check for windows within 2 tiles. Return to the start.
+
+In **Surroundings by finding**, the picture at (1, 0) has an alarm nearby and
+a window two tiles east, on the north wall. The picture at (3, 3) has a first
+aid kit nearby and no window in range. Only the pictures are search targets.
+You can also ask to “Photograph every first aid kit and count nearby doors
+and windows.” Photos and surroundings reports work together.
+
+The radius is shared by all findings and can be 1–16 tiles. “Nearby” defaults
+to 2 and “adjacent” means 1. Distances are straight-line distances between tile
+centres, including the boundary. A window uses the adjoining tile and retains
+its wall side. Two windows on different walls of one tile count separately.
+
+The robot uses its last observations and can seek another viewpoint before
+returning. It lists mapped objects, their directions and distances, and the
+last observed state of doors. A positive check gives the number seen and
+the nearest distance. If any in-room tiles in range remain unseen and there
+is no match, the answer is **Unknown**. **No** requires full coverage.
+The HTML report includes the displayed results. The JSON run export keeps
+them under `summary.findingDetails`, including for an interrupted run.
+
+## Try a mixed search
+
+Import [the supply room](supply-room.json) with **Import room JSON**, name it and
+save it. This 9 × 6 metre room has two areas, four wall windows and a four-metre
+sight range. The extinguisher and first aid kit each have two possible locations.
+Select the room in Mission chat and try one of these requests.
+
+- “Photograph all windows, fire extinguishers and first aid kits.”
+- “Observe the first exit sign. Avoid closed doors. Stop after 80 steps.”
+- “Find every fire alarm and report what you observe. Stop if smoke appears.”
+
+The first request searches for six items. The second keeps the connecting door
+closed, so the robot cannot reach the sign. To try the third with changing
+visibility, set **Smoke after action** in the builder and save a new revision.
+Select that revision before sending the prompt.
+
+Each search shares one evidence rule and one coverage rule. **First match**
+stops at the first requested object of any type. **All reachable matches**
+continues the search after each finding. A report identifies the type and
+position of each finding, including the wall side for windows. The robot can
+inspect safety equipment but cannot operate it.
+
 ## Local AI control
 
 Put the OpenAI key in the ignored `apikey` file in the project root and restart
 the server from that directory. The file supplies credentials when the server
-has no configured key. Its default model is `gpt-4.1-mini`. The key is used on
-the server for mission chat and for the simulator's AI pilot.
+has no configured key. With this file and no explicit model or extraction
+route, mission chat and the AI pilot use the `gpt-5.2` extraction route.
+Without credentials, a local parser accepts the [example prompts](../README.md#example-prompts)
+and the browser plans the route.
 
 An AI pilot starts only after you press **Start**. Each turn receives the
 robot's current observations, memory of observed and visited cells, recent
@@ -37,7 +91,7 @@ Open `/` or `/valerian/`. The home screen has two choices:
 2. **Start a mission** opens the cockpit with a room-backed chat draft.
    Enter an access code if requested. The cockpit reuses an existing session.
 3. Select a saved room and describe the task in plain language. **Send** uses
-   the model to extract mission details from your message and a room summary.
+   the local parser or the configured model to extract mission details.
    Follow-up messages update the draft in the current tab. If extraction fails,
    the last draft and unsent message stay available for retry. The chat asks
    one question at a time when details need clarification and suggests a
@@ -77,13 +131,13 @@ exported report. The displayed function text is not evaluated as program code.
 Actions execute against the current simulated world, so an obstacle appearing
 between planning and execution can block a move. A deterministic scenario hook
 supports this and simulated actuator faults; the planner can then replan from
-updated observations. Full timed moving-object/floor-obstacle controls are later
-work. See [function contracts and extension points](simulation-action-contract.md).
+updated observations. Use **Scheduled obstacle moves** in the builder to
+move a chair or table before a chosen action. See [function contracts and extension points](simulation-action-contract.md).
 
 ## Independent room library
 
-Open `/valerian/rooms.html` on your current running server, or use **Build and
-save rooms** on the access screen / **Rooms** in the cockpit header. This page
+Open `/valerian/rooms.html` on your current running server, or choose
+**Create simulation room** on the Valerian home screen. This page
 does not need an access code, agent instance or mission.
 
 1. Choose a shape and place room objects and the robot using the existing grid.
@@ -168,9 +222,9 @@ legacy R-204 diagnostic controls, which do not create rooms.
 
 ## Simulation instructions (VT-10)
 
-On the task review screen, select a saved room, then set the four simulation
-instructions before confirming and saving. Reopen Create task or Load R-204 demo
-to change them; saving increments the task revision and invalidates approval.
+Select a saved room, then open **Simulation settings** to set the five defaults.
+Check the final values in **Review mission**. Use **Edit mission** to change a
+saved mission. The developer cockpit also offers **Create task** and **Load R-204 demo**.
 Mission name and saved room remain required for this saved-mission workflow.
 
 | Instruction | Values and default | Observable effect |
@@ -178,7 +232,8 @@ Mission name and saved room remain required for this saved-mission workflow.
 | Search goal | First (default), all reachable | First reports after one finding; all continues exploring reachable observed cells. |
 | Evidence | Photo (default), observation only | Collects simulated photos or records findings without any photo action. |
 | Doors | Open unlocked (default), avoid closed | Attempts doors without forcing locks, or routes around closed doors without opening them. |
-| Autonomous step limit | Integer 1?512; default 512 | At most this many autonomous actions, then stop with retained partial findings. |
+| Door tools | Fetch from entry if needed (default), carry from start | Determines whether a permitted lock attempt needs a trip back to the entry for tools. |
+| Autonomous step limit | Integer 1–512, default 512 | At most this many autonomous actions, then stop with retained partial findings. |
 
 Smoke, geometry, objects, door states and robot starting pose come from the room.
 Priority, location, free-text search boundary, risks and operating conditions are
@@ -210,13 +265,19 @@ picture then stops partial. Put a closed unlocked door at (1,0), a chair at
 Avoid-closed reports that the mission policy blocks the route.
 
 Technical persistence: `PUT /demo/agents/{id}/mission-configuration` optionally
-accepts `savedMission: {name, room: {id, revision, name, configuration}, simulationOptions: {version: 1, searchGoal, evidence, doors, stepLimit}}`.
+accepts `savedMission: {name, room: {id, revision, name, configuration}, simulationOptions: {version: 1, searchGoal, evidence, doors, stepLimit, startWithDoorTools}}`.
 `configuration` is a version-1 room-scenario JSON string. The scoped
 `mission-review` response includes `savedMission` and its `configuredRevision`.
-Structured clients can include `savedMission.intent`. Version 1 binds
-`roomId` and `roomRevision` to the selected snapshot. It requires the objective
-`Find printed fire indicator`, target `printed_fire_indicator`, and the
-`speed`, `thoroughness`, and `carefulness` preferences. Each preference
+Structured clients can include `savedMission.intent`. Set `nearbyRadius` to an
+integer from 1 to 16 for a surroundings report and optionally list specific
+checks in `nearbyTypes`, such as `["window","door"]`. Version 1 binds
+`roomId` and `roomRevision` to the selected snapshot. The version 1 storage objective
+remains `Find printed fire indicator` for compatibility. The simulator searches
+for `intent.target` and the optional list `intent.additionalTargets`. Each type
+must be unique. Available types are `printed_fire_indicator`, `picture`, `chair`,
+`table`, `bin`, `cabinet`, `door`, `window`, `extinguisher`, `first_aid_kit`,
+`exit_sign`, `alarm` and `debris`. Preferences include
+`speed`, `thoroughness` and `carefulness`. Each preference
 accepts `low`, `balanced`, or `high`. The `avoidClosedDoors` and
 `skipLockedDoors` hard constraints are explicit booleans.
 
@@ -254,16 +315,14 @@ and bounded JSON-string chunks use existing agent Storage entries under
 Legacy configuration requests without this field preserve an existing binding;
 agent reset removes the saved-mission metadata and room snapshot with the task.
 
-This browser-local demo validates a specification for one task: inspect a flat
-indoor room for a printed fire-indicator picture and report simulated photo
-evidence. Task definition uses dropdowns and text fields, with no speech-to-text
-or inference provider. Human-machine task specification is the research focus. The simulator
-provides supporting validation; its perception, movement and photos are synthetic.
+The browser simulates indoor searches. Perception, movement and photos are
+synthetic. With no model credentials, Mission chat understands a limited set
+of English search commands. Use separate sentences as in the examples above.
 
 ## Walkthrough
 
 1. Open Valerian and choose **Create simulation room**. The room editor opens in
-   another tab. Choose square, rectangle or L-shaped, place objects, set door
+   another tab. Choose a preset or a custom rectangle, place objects, set door
    states, robot pose and optional smoke, then name and save the room.
 2. Return to the first tab and choose **Start a mission**. Enter the access code
    if requested.
@@ -272,7 +331,7 @@ provides supporting validation; its perception, movement and photos are syntheti
 4. For a previously saved mission, select it under **Saved missions** and
    choose **Open saved mission**, then **Run simulation**.
 5. The separate simulation tab shows the saved starting world. Press **Start**.
-   The robot searches, approaches a perceived indicator and executes the selected
+   The robot searches, approaches each selected target and executes the selected
    evidence/report functions automatically. Room and text output use the same events.
 6. Use **Pause**, **Resume** or **Stop** in that tab. Export its run report before
    starting again; repeating resets to the saved initial room. Reload never auto-runs.
@@ -350,8 +409,16 @@ quality claim is made or required. Human usability review remains separate.
 - This simulator requires a complete, nonblocked specification; it does not
   confer or require operational supervisor authority. The previous authenticated
   R-204 adapter remains separate under **Legacy R-204 scripted simulation**.
-- Windows use boundary grid slots. Doors and pictures can use boundary or
-  interior slots. Closed doors block movement through their slot.
+- **Custom rectangle** accepts widths and heights of 3–12 metres. Resizing
+  preserves the layout and rejects changes that would invalidate placements.
+- Select **Window** and click a dashed segment on the perimeter or an interior
+  wall. Click the glass to remove it. Removing an interior wall removes its
+  windows. A window uses the adjoining square’s coordinates and a cardinal
+  `side`. Furniture and the robot can still use that square. Old boundary
+  windows use the first exterior side clockwise from north. Interior walls
+  still block sight and movement.
+- Doors and pictures can use boundary or interior slots. Closed doors block
+  movement through their slot.
 - Set a door to open, closed and unlocked, or locked before placing it. Locked
   doors save the **Tools can open this lock** choice. The robot learns whether
   a lock accepts tools from the attempt result.
@@ -363,15 +430,15 @@ quality claim is made or required. Human usability review remains separate.
 - **Random at run start** gives each door an independent, equally likely draw
   among those three states on every Start. A random lock is tool-openable.
   The room keeps its random setting, and the run report records the drawn state.
-- **Fire picture candidate positions** reserves additional free slots for a
-  placed fire picture. The original slot remains a candidate. The player
-  marks candidates as **F?** before Start, then draws one eligible slot for
-  each picture. The saved list stays intact. Run reports record the chosen slots.
-- Place an interior wall (■) on a free grid slot to block movement and sight
-  beyond that slot. Clear air uses omnidirectional grid line-of-sight; smoke
-  restricts perception to one forward cell (one metre).
-- Chairs, tables, bins and cabinets block movement. The robot can see past
-  these obstacles within its current visibility range.
+- **Random starting positions** reserves extra squares for pictures, safety
+  equipment, signs and debris. The player shows question marks before Start
+  and draws one location per object each run. The original square remains a
+  candidate. Run reports record the chosen positions.
+- **Clear-air sight** limits the forward half of the camera view to a radius
+  of 1–16 metres. Leave it blank for unlimited range. Walls, closed doors and
+  tall cabinets block sight. Smoke limits the view to one square ahead.
+- Furniture, debris, extinguishers and first aid kits block movement. The
+  robot can pass over picture, alarm and exit sign markers.
 - Pause next to an obstacle to use **Move obstacle** in the player. Select a
   free adjoining tile. Chairs and bins take two simulated seconds to move.
   Tables and cabinets have a 25% chance of being immovable for the run. A
@@ -399,7 +466,7 @@ quality claim is made or required. Human usability review remains separate.
   Use **Use door tools** next to a perceived locked door. The result appears in
   the timeline. Furniture pickup and fetch remain explicit NOT_IMPLEMENTED actions.
 - Fixed initial layouts and planner draws reproduce autonomous execution for
-  the printed-fire-indicator task.
+  a saved search.
   Search uses perceived and remembered objects, scans headings under smoke and
   stops after at most 512 autonomous steps. Timers stop on completion, pause,
   stop, task invalidation, disconnect or return to the builder.
