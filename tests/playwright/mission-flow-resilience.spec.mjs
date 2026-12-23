@@ -91,7 +91,7 @@ test('the mission chat shows messages at once, offers answers and survives a fai
   await page.goto('/valerian/rooms.html');
   const room=createRoom();place(room,'chair',3,2);place(room,'fire_picture',5,0);
   await page.evaluate(async room=>{
-    const library=await import('/valerian/room-library.js?v=nearby-17'),{mountMissionChat}=await import('/valerian/mission-chat.js?v=nearby-17');
+    const library=await import('/valerian/room-library.js?v=nearby-20'),{mountMissionChat}=await import('/valerian/mission-chat.js?v=nearby-20');
     library.saveLibraryRoom(localStorage,{name:'Chat room',room});
     document.body.innerHTML='<main class="container py-3"></main>';
     window.sent=[];window.saved=[];
@@ -191,9 +191,31 @@ for(const aiSimulation of [true,false])test(`the inline thinking panel logs ever
 });
 
 test('a manual pause keeps the announced path and the run continues from it',async({page})=>{
+  await page.route('**/demo/agents/*/simulation-pilot',route=>route.fulfill({json:{choice:0}}));
   const review={...savedReview(),aiSimulation:true};await openPlayer(page,{review});
   await page.locator('#start').click();await page.clock.runFor(1000);await page.locator('#pause').click();
   await expect(page.locator('#next-step')).toContainText('Next:');const steps=await page.locator('#timeline li').count();
   await page.locator('#pause').click();await page.clock.runFor(20000);
   await expect(page.locator('#player-phase')).toHaveText('Completed');expect(await page.locator('#timeline li').count()).toBeGreaterThan(steps);
+});
+
+test('the player follows the AI when it turns down the planner and rides out a short outage',async({page})=>{
+  const requests=[];
+  await page.route('**/demo/agents/*/simulation-pilot',route=>{
+    const turn=route.request().postDataJSON();requests.push(turn);
+    if(requests.length===1)return route.fulfill({status:502,json:{}});
+    const other=requests.length===2?turn.candidates.length-1:0;
+    return route.fulfill({json:{choice:other,reason:'I prefer another way.'}});
+  });
+  await openPlayer(page,{review:{...savedReview(),aiSimulation:true}});
+  await page.locator('#start').click();
+  for(let i=0;i<80&&await page.locator('#player-phase').textContent()!=='Completed';i++){
+    await page.clock.runFor(450);await page.waitForTimeout(10);
+  }
+  await expect(page.locator('#player-phase')).toHaveText('Completed');
+  expect(requests.length).toBeGreaterThan(3);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[1].candidates.length).toBeGreaterThan(1);
+  expect(requests[1].observation.guidance.choice).toBe(0);
+  await expect(page.getByRole('region',{name:'Robot thinking'})).toContainText('I prefer another way.');
 });

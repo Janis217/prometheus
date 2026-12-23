@@ -1,5 +1,5 @@
-import {floorAt,headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=nearby-17';
-import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage,isSearchTarget,matchingTarget,targetTypes,searchTargetLabels} from './simulation-actions.js?v=nearby-17';
+import {floorAt,headings,inside,visibleCells,blocksMovement,applyObstacleMoves,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,occupiedAt,relocationSeconds} from './room-world.js?v=nearby-20';
+import {actionProtocolVersion,directionNames,doorToolKitId,validateActionRequest,findingParameters,findingCoverage,isSearchTarget,matchingTarget,targetTypes,searchTargetLabels} from './simulation-actions.js?v=nearby-20';
 
 const outcome=(status,code,message,data={},retryable=false)=>({status,code,message,data,retryable});
 const ok=(message,data={})=>outcome('succeeded','OK',message,data);

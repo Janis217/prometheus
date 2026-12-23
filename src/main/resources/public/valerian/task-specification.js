@@ -1,7 +1,7 @@
 // A review/export projection of the backend mission. It grants no execution authority.
-import {parseScenario} from './room-artifacts.js?v=nearby-17';
-import {simulationOptions} from './room-simulation.js?v=nearby-17';
-import {searchTargets,targetNames,nearbyDescription} from './simulation-actions.js?v=nearby-17';
+import {parseScenario} from './room-artifacts.js?v=nearby-20';
+import {simulationOptions} from './room-simulation.js?v=nearby-20';
+import {searchTargets,targetNames,nearbyDescription} from './simulation-actions.js?v=nearby-20';
 const printedObjective='Find printed fire indicator';
 const preferenceFields=['speed','thoroughness','carefulness'];
 const constraintFields=['avoidClosedDoors','skipLockedDoors'];

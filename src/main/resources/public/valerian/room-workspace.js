@@ -1,10 +1,10 @@
-import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-17';
-import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-17';
-import {createRoom,inside,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=nearby-17';
-import {variableTypes,directionNames,candidateAt,obstacleMoves,randomObstacleOutcomes,floorAt,windowsAt,wallSides,removeObject} from './room-world.js?v=nearby-17';
-import {taskSpecification} from './task-specification.js?v=nearby-17';
-import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=nearby-17';
-import {formatActionEvent} from './simulation-actions.js?v=nearby-17';
+import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-20';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-20';
+import {createRoom,inside,place,robotMapSnapshot,startSimulation,act,stepSimulation} from './room-simulation.js?v=nearby-20';
+import {variableTypes,directionNames,candidateAt,obstacleMoves,randomObstacleOutcomes,floorAt,windowsAt,wallSides,removeObject} from './room-world.js?v=nearby-20';
+import {taskSpecification} from './task-specification.js?v=nearby-20';
+import {scenarioDocument,parseScenario,saveRoom,loadRoom,runDocument,scenarioLimit,validatedRoom} from './room-artifacts.js?v=nearby-20';
+import {formatActionEvent} from './simulation-actions.js?v=nearby-20';
 
 const names={robot:'Robot start',door:'Door',window:'Window',extinguisher:'Fire extinguisher',first_aid_kit:'First aid kit',alarm:'Fire alarm',exit_sign:'Exit sign',debris:'Debris',fire_picture:'Fire picture',picture:'Non-fire picture',chair:'Chair',table:'Table',bin:'Bin',cabinet:'Cabinet',wall:'Interior wall',random_obstacle:'Random obstacle tile',erase:'Remove object'};
 export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMission=()=>null,configureTask=null,builderOnly=false}={}) {
@@ -61,7 +61,7 @@ export function mountRoomWorkspace(root,getMission,{getScope=()=>({}),getSavedMi
       <button type="button" class="btn btn-outline-ink btn-sm" data-room="report">Export run report</button>
     </div>
     <p class="small">${builderOnly?'Save named rooms using the controls above. Import and export transfer a layout between browsers or server addresses.':'Saved rooms belong to the connected mission instance in this browser. Room files contain the layout only; your current task remains unchanged. Export a run report before returning to the builder to keep its timeline.'}</p>
-    <link rel="stylesheet" href="${new URL('./robot-map.css?v=nearby-17',import.meta.url)}">
+    <link rel="stylesheet" href="${new URL('./robot-map.css?v=nearby-20',import.meta.url)}">
     <div class="robot-map-key" data-room="door-key">${doorLegend}</div>
     <div data-room="maps" class="my-2">
       <div><h3 data-room="overview-title" hidden>Operator overview</h3>

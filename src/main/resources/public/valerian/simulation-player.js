@@ -1,12 +1,13 @@
-import {renderThinking,showThinking,saveThinking} from './thinking-panel.js?v=nearby-17';
-import {roomIcon,drawRoomIcon,drawWalls,drawWindows} from './room-icons.js?v=nearby-17';
-import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-17';
-import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,applyPilotChoice,announcePlan} from './room-simulation.js?v=nearby-17';
-import {floorAt,windowsAt,candidateAt,isRelocatableObstacle} from './room-world.js?v=nearby-17';
-import {parseScenario,runDocument} from './room-artifacts.js?v=nearby-17';
-import {taskSpecification} from './task-specification.js?v=nearby-17';
-import {pilotThought,plannerThought,beforeStep} from './robot-thinking.js?v=nearby-17';
-import {targetNames,nearbyDescription,nearbyLabel,findingParameters,directionNames,formatActionCall,formatWorldChanges} from './simulation-actions.js?v=nearby-17';
+import {renderThinking,showThinking,saveThinking} from './thinking-panel.js?v=nearby-20';
+import {roomIcon,drawRoomIcon,drawWalls,drawWindows} from './room-icons.js?v=nearby-20';
+import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-20';
+import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,pilotMessage,applyPilotChoice,announcePlan} from './room-simulation.js?v=nearby-20';
+import {floorAt,windowsAt,candidateAt,isRelocatableObstacle} from './room-world.js?v=nearby-20';
+import {parseScenario,runDocument} from './room-artifacts.js?v=nearby-20';
+import {taskSpecification} from './task-specification.js?v=nearby-20';
+import {askPilot} from './pilot-request.js?v=nearby-20';
+import {pilotThought,plannerThought,beforeStep} from './robot-thinking.js?v=nearby-20';
+import {targetNames,nearbyDescription,nearbyLabel,findingParameters,directionNames,formatActionCall,formatWorldChanges} from './simulation-actions.js?v=nearby-20';
 
 const el=id=>document.getElementById(id),accessKey='prometheus.valerian.accessCode';
 const agentId=new URL(location.href).searchParams.get('mission');
@@ -256,12 +257,11 @@ async function think(){
       plan={sequence,ready:false,thought:{...pilotThought(run,input,null),step:sequence+1}};
       el('player-status').textContent='AI pilot is choosing the next action…';
       render();
-      const response=await fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{
+      const body=JSON.stringify(pilotMessage(input));
+      ({choice,reason=null}=await askPilot(()=>fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{
         method:'POST',signal:request.signal,headers:{'Content-Type':'application/json','X-Prometheus-Access-Code':accessCode},
-        body:JSON.stringify(input),
-      });
-      if(!response.ok)throw new Error(`AI pilot paused (${response.status}). Resume to retry.`);
-      ({choice,reason=null}=await response.json());
+        body,
+      }),{signal:request.signal}));
       if(request.signal.aborted||run!==activeRun||run.phase!=='running'||run.sequence!==sequence)return;
       el('player-status').textContent='';
     }

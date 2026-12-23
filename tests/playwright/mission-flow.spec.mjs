@@ -186,7 +186,7 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await page.evaluate(()=>{window.originalOpen=window.open;window.open=()=>null;});
     await page.getByTestId('mission-run-external').click();
     await expect(page.getByTestId('mission-run-status')).toContainText('Allow a new tab');
-    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=nearby-17`);
+    await expect(page.getByRole('link',{name:'Open simulation in this tab'})).toHaveAttribute('href',`simulation.html?mission=${id}&v=nearby-20`);
     await page.evaluate(()=>{window.open=window.originalOpen;});
     const simulationPopup=page.waitForEvent('popup');await page.getByTestId('mission-run-external').click();const player=await simulationPopup;
     await expect(player.locator('#player-title')).toHaveText('Clean flow mission');

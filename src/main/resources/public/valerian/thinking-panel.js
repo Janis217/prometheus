@@ -1,4 +1,4 @@
-import {projectMap,renderRobotMap,mapLegend} from './robot-map.js?v=nearby-17';
+import {projectMap,renderRobotMap,mapLegend} from './robot-map.js?v=nearby-20';
 
 const lastRunKey='prometheus.valerian.last-thinking';
 const el=id=>document.getElementById(id);

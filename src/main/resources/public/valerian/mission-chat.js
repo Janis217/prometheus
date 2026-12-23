@@ -1,5 +1,5 @@
-import { mountMissionRoomPicker } from './mission-rooms.js?v=nearby-17';
-import { searchTargetLabels, targetTypes } from './simulation-actions.js?v=nearby-17';
+import { mountMissionRoomPicker } from './mission-rooms.js?v=nearby-20';
+import { searchTargetLabels, targetTypes } from './simulation-actions.js?v=nearby-20';
 
 const draftLabels={objective:'Objective',target:'Target',searchGoal:'Search goal',evidence:'Evidence',nearbyRadius:'Surroundings',nearbyTypes:'Check for',doors:'Door policy',
   speed:'Speed',thoroughness:'Thoroughness',carefulness:'Carefulness',avoidClosedDoors:'Avoid closed doors',

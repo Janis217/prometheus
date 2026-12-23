@@ -1,4 +1,4 @@
-import {variableTypes,wallSides} from './room-world.js?v=nearby-17';
+import {variableTypes,wallSides} from './room-world.js?v=nearby-20';
 
 // Fixed SVG artwork. Room data can only select a symbol, never supply markup.
 const frame='<rect x="4" y="6" width="32" height="28" rx="3" fill="#fffdf8"/>';

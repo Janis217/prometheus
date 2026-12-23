@@ -1,5 +1,5 @@
-import {directionNames,searchTargetLabels,matchingTarget} from './simulation-actions.js?v=nearby-17';
-import {inside} from './room-world.js?v=nearby-17';
+import {directionNames,searchTargetLabels,matchingTarget} from './simulation-actions.js?v=nearby-20';
+import {inside} from './room-world.js?v=nearby-20';
 
 // Turns the data behind a decision into readable sentences. Everything here comes from the planner's
 // own values or the AI's answer. Nothing is added that did not influence the step.
@@ -65,19 +65,20 @@ function situation(run){
 // choice is null while the AI is still deciding.
 export function pilotThought(run,input,choice,{asked=false,reason=null}={}){
   const action=choice===null?null:input.candidates[choice],instructions=input.observation.instructions;
-  const ruled=input.candidates.some(candidate=>candidate.option)||(action?.toward!==undefined);
+  const ruled=input.observation.ruleActive;
   let goal;
   if(action?.action==='stop')goal=stops[action.reason]??'There is nothing left to do.';
   else if(['take_photo','record_observation'].includes(action?.action))goal='I have reached the target and record it.';
   else if(action?.action==='report_findings')goal='I am back at the entry with the result.';
+  else if(input.observation.continuing)goal='I finish the step I have already chosen.';
   else if(ruled)goal=`I follow your instruction: “${instructions}” `+(asked||choice===null?`${input.candidates.length} directions lead to something new.`
     :action.option?'Only one direction leads to something new, so there is nothing to choose.':'I finish the step I have already chosen.');
   else{
     const detour=instructions&&!run.returning&&!run.confirmed.length&&run.pilotMemory.detour?'Your instruction leads to nothing new from here, so I take the direct way. ':'';
-    const selected=action?.decision?.selected??input.observation.guidance;
+    const {guidance}=input.observation,selected=action?.decision?.selected??(guidance?.lock?{...guidance,goal:guidance.lock}:guidance);
     goal=detour+(selected?goalText(run,selected):run.returning?'I go back to the entry.':'');
   }
-  return {by:asked||choice===null?'AI':ruled?'your instruction':'route planner',situation:situation(run),goal:goal.trim(),
+  return {by:asked||choice===null||input.observation.continuing?'AI':ruled?'your instruction':'route planner',situation:situation(run),goal:goal.trim(),
     options:input.candidates.length>1?input.candidates.map((candidate,index)=>({text:candidate.option?optionText(candidate):actionText(run,candidate),chosen:index===choice})):[],
     reason:reason?.trim()||null,next:action?actionText(run,action):null,map:mapMemory(run)};
 }

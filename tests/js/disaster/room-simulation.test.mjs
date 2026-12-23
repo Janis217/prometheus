@@ -30,7 +30,7 @@ test('AI pilot remembers both directions of a loop and offers a route to unexplo
   assert.deepEqual(observation.map.visitedCells,['0,0','1,0']);
   assert.deepEqual(observation.map.traversals,{'0,0>1,0':2,'1,0>0,0':2});
   assert.ok(observation.map.stepsWithoutProgress>=8);
-  assert.equal(candidates.length,1);
+  assert.ok(candidates.length>1);
   assert.equal(observation.guidance.choice,0);
   assert.ok(!observation.map.visitedCells.includes(`${observation.guidance.goal.x},${observation.guidance.goal.y}`));
 });
@@ -62,7 +62,7 @@ test('AI pilot continues into a clear frontier and captures evidence before expl
   const room=createRoom();place(room,'wall',0,1);place(room,'fire_picture',2,0);
   const run=startSimulation(room,specification);
   const approach=simulationPilotTurn(run).candidates;
-  assert.deepEqual(approach,[{action:'move'}]);
+  assert.deepEqual(approach.map(choice=>[choice.action,choice.option.direction]),[['move','ahead']]);
   applyPilotChoice(run,approach[0]);
   assert.deepEqual(simulationPilotTurn(run).candidates,[{action:'take_photo',targetId:room.objects[1].id}]);
 });
@@ -572,8 +572,8 @@ test('both pilots turn away from a fully visible hallway to search around a corn
   const {observation,candidates}=simulationPilotTurn(run);
   assert.ok(observation.visible.includes('5,0'));
   assert.ok(!observation.visible.includes('5,2'));
-  assert.deepEqual(candidates,[{action:'turn'}]);
-  assert.equal(observation.guidance.goal.x,0);
+  assert.deepEqual([candidates[0].action,candidates[0].option.compass],['turn','south']);
+  assert.deepEqual([observation.guidance.choice,observation.guidance.goal.x],[0,0]);
   assert.equal(stepSimulation(run).action,'turn');
   while(run.phase==='running'&&run.events.length<20)stepSimulation(run);
   assert.equal(run.confirmed.length,1);

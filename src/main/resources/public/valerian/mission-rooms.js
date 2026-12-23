@@ -1,8 +1,8 @@
-import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-17';
-import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=nearby-17';
-import {parseScenario,scenarioDocument} from './room-artifacts.js?v=nearby-17';
-import {inside,simulationOptions} from './room-simulation.js?v=nearby-17';
-import {floorAt,windowsAt,candidateAt} from './room-world.js?v=nearby-17';
+import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-20';
+import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=nearby-20';
+import {parseScenario,scenarioDocument} from './room-artifacts.js?v=nearby-20';
+import {inside,simulationOptions} from './room-simulation.js?v=nearby-20';
+import {floorAt,windowsAt,candidateAt} from './room-world.js?v=nearby-20';
 
 export function savedRoomSelection(storage,id,revision){
   const saved=loadLibraryRoom(storage,id,revision);
