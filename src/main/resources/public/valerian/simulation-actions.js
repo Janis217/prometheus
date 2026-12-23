@@ -1,6 +1,6 @@
 // Data contracts for simulated function calls. These strings are never evaluated as code.
-import {directionNames,doorOpeningMethod,inside} from './room-world.js?v=nearby-17';
-export {directionNames} from './room-world.js?v=nearby-17';
+import {directionNames,doorOpeningMethod,inside} from './room-world.js?v=nearby-20';
+export {directionNames} from './room-world.js?v=nearby-20';
 export const actionProtocolVersion=1;
 export const doorToolKitId='door-tools';
 // What a mission can look for, mapped to the object types the robot can recognise.

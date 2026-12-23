@@ -72,15 +72,24 @@ The pilot's in-run map includes the last observed location of each object,
 observed door states, scanned headings and a count of directed crossings
 between tiles. An immediate reversal is available when the observed map gives
 the robot a reason to go back, such as reaching another unexplored path.
-If eight actions pass without new observations,
-newly visited cells, or a successful task action, it narrows its choices to a
-route toward an observed target or unexplored tile, a useful local scan, or a
-terminal action when no route remains. The map resets with each new run.
-The pilot can move furniture when the route calculation finds a useful path
-through the cleared tile, including a route back to the tool kit. When the
-observed map leaves only one useful action, the simulator can continue that
-route locally between model calls. The run log records which actions came
-from the model and which were local continuations.
+The map resets with each new run.
+
+The model makes the navigation decisions in every mission, including the
+return to the entry. At each tile it chooses among all possible directions,
+useful furniture moves and door tools. The route planner's next step comes
+first and is marked as a suggestion in `guidance`, which the model may turn
+down. A chosen direction is carried out as a turn and a step. The model is
+asked again as soon as the robot sees something new.
+
+The simulator acts without the model only when one action is possible, to
+capture requested evidence, to report at the entry, and to enforce door and
+smoke rules. If the robot is back in the same pose, or 24 actions pass, without
+new observations, newly visited cells or a successful task action, the planner's
+suggestion is the only choice until the robot makes progress. The limit of 24
+halves each time it is needed. For a lock that needs tools, the goal given to
+the model is the tool kit at the entry, and picking it up needs no model call. With a movement instruction, the choices are limited to
+directions that follow the rule into something new (`ruleActive`). The run log
+records which actions came from the model and which were local continuations.
 
 ## Main workflow
 

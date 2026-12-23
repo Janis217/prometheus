@@ -368,8 +368,9 @@ instructions. Configure the provider on the server or put your OpenAI key in
 the ignored `apikey` file at the project root and restart. A configured key
 takes precedence over the file. Mission chat sends your request, recent
 conversation, draft and a room summary to the model. During a run the AI pilot
-can choose among permitted actions using the robot’s observations and map.
-The simulator checks each action and can take a single available step locally.
+chooses the robot’s way at every tile, using its observations and map. The route
+planner only suggests a step. The simulator checks each action and takes a step
+locally when only one is possible.
 Provider calls may incur charges.
 
 <details>

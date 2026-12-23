@@ -17,7 +17,7 @@ function play(run,pilot){
   for(let i=0;i<100&&run.phase==='running';i++){
     if(pilot){
       const {candidates}=simulationPilotTurn(run);
-      assert.equal(candidates.length,1);
+      assert.ok(candidates.length>=1);
       applyPilotChoice(run,candidates[0]);
     }else stepSimulation(run);
   }

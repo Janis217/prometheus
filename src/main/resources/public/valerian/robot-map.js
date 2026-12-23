@@ -1,5 +1,5 @@
-import {roomIcon,drawRoomIcon,drawWindows,doorLegend,iconMarkup} from './room-icons.js?v=nearby-17';
-import {inside,directionNames,onFloor,windowsAt} from './room-world.js?v=nearby-17';
+import {roomIcon,drawRoomIcon,drawWindows,doorLegend,iconMarkup} from './room-icons.js?v=nearby-20';
+import {inside,directionNames,onFloor,windowsAt} from './room-world.js?v=nearby-20';
 
 const slot=({x,y})=>`${x},${y}`;
 

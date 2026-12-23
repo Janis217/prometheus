@@ -1,5 +1,5 @@
 // Plans several furniture moves ahead, using only tiles and objects the robot has observed.
-import {headings,blocksMovement,isRelocatableObstacle,isLightObstacle,relocationSeconds} from './room-world.js?v=nearby-17';
+import {headings,blocksMovement,isRelocatableObstacle,isLightObstacle,relocationSeconds} from './room-world.js?v=nearby-20';
 
 const key=(x,y)=>`${x},${y}`;
 const maximumStates=4000;

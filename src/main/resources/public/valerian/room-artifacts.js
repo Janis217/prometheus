@@ -1,6 +1,6 @@
-import {createRoom,inside} from './room-simulation.js?v=nearby-17';
-import {actionProtocolVersion,findingParameters} from './simulation-actions.js?v=nearby-17';
-import {variableTypes,directionNames,isRoomObjectType,obstacleMoves,windowSide,validateSightRange,onFloor,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-17';
+import {createRoom,inside} from './room-simulation.js?v=nearby-20';
+import {actionProtocolVersion,findingParameters} from './simulation-actions.js?v=nearby-20';
+import {variableTypes,directionNames,isRoomObjectType,obstacleMoves,windowSide,validateSightRange,onFloor,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-20';
 
 export const scenarioLimit=65536;
 

@@ -1,9 +1,9 @@
-import {projectMap} from './robot-map.js?v=nearby-17';
-import {variableTypes,onFloor,validateSightRange,headings,directionNames,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-17';
-export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=nearby-17';
-import {createActionRequest,doorToolKitId,isSearchTarget,targetTypes,nearbyCells} from './simulation-actions.js?v=nearby-17';
-import {planClearing,reachableWithoutFurniture} from './clearing-planner.js?v=nearby-17';
-import {executeSimulationAction,smokeStopRequired} from './simulation-action-executor.js?v=nearby-17';
+import {projectMap} from './robot-map.js?v=nearby-20';
+import {variableTypes,onFloor,validateSightRange,headings,directionNames,inside,visibleCells,obstacleMoves,blocksMovement,perceivedObjects,doorOpeningMethod,isLightObstacle,isRelocatableObstacle,relocationSeconds,validateObstacleOutcomes,validateSmokeSchedule} from './room-world.js?v=nearby-20';
+export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=nearby-20';
+import {createActionRequest,doorToolKitId,isSearchTarget,targetTypes,nearbyCells} from './simulation-actions.js?v=nearby-20';
+import {planClearing,reachableWithoutFurniture} from './clearing-planner.js?v=nearby-20';
+import {executeSimulationAction,smokeStopRequired} from './simulation-action-executor.js?v=nearby-20';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -78,7 +78,7 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,
     movementTime:movementSeconds[preferences?.speed]??movementSeconds.high,
     thoroughness:preferences?.thoroughness??'balanced',carefulness:preferences?.carefulness??'balanced',
-    scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0,heading:null,trail:[],detour:false}};
+    scanCoverageLimited:false,elapsedSeconds:0,pilotMemory:{traversals:{},choices:{},previousTile:null,stepsWithoutProgress:0,heading:null,trail:[],detour:false,stalls:0,stalled:false,asked:{}}};
 }
 // Keep planner breadcrumbs local so pilot requests and exported decisions stay unchanged.
 const paths=new WeakMap();
@@ -686,8 +686,8 @@ function pilotChoiceKey(pose,choice){
   return [pose.x,pose.y,pose.heading,choice.action,choice.direction??'',choice.targetId??'',choice.destination?key(choice.destination.x,choice.destination.y):''].join(':');
 }
 
-// Free-text operator instructions are followed by the model. It chooses among
-// the neighbouring tiles; the simulator still enforces walls, doors and limits.
+// The model chooses among the neighbouring tiles, with or without operator
+// instructions. The simulator still enforces walls, doors and limits.
 const sides=[['left',3],['ahead',0],['right',1],['back',2]];
 const stallLimit=24,pushesPerObject=2;
 export const operatorInstructions=run=>run.specification.intent?.instructions?.trim()||null;
@@ -744,9 +744,39 @@ function stepToward(run,heading){
   }
   return inside(run.room,front.x,front.y)&&!blocksMovement(object)?{action:'move',toward:heading}:null;
 }
-function instructedCandidates(run){
-  const {robot}=run.room,memory=run.pilotMemory,view=clearingView(run),candidates=[];
-  for(const [side,offset] of sides){
+// What lies one tile away on one side, and what the robot would find there.
+function sideOption(run,heading){
+  const {robot}=run.room,[dx,dy]=headings[heading],to={x:robot.x+dx,y:robot.y+dy},state=tileState(run,to);
+  const object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,to)),furniture=!!object&&isRelocatableObstacle(object);
+  const unknown=state==='unknown',door=object?.type==='door'&&!object.open;
+  const around=turn=>{const [ax,ay]=headings[(heading+turn+4)%4];return tileState(run,{x:to.x+ax,y:to.y+ay});};
+  return {direction:sides.find(([,offset])=>(robot.heading+offset)%4===heading)[0],compass:directionNames[heading],
+    purpose:unknown?'look at an unknown tile':door?'open the door and go through':furniture?`move the ${object.type} aside and go through`:'go one tile',
+    to,tile:state,...(furniture?{furniture:true}:{}),timesUsed:run.pilotMemory.traversals[`${key(robot.x,robot.y)}>${key(to.x,to.y)}`]??0,visited:run.visited.includes(key(to.x,to.y)),
+    ...(unknown?{}:{afterwards:{left:around(-1),ahead:around(0),right:around(1)}})};
+}
+// Facts for the model that are easy to compute and hard to read off a map: how many unknown tiles
+// a direction may reveal, and how many steps remain from there. Both use the robot's own map.
+function newTiles(run,{to,tile,compass}){
+  const {robot}=run.room,known=new Set(run.known),seen=new Set();
+  const views=tile==='unknown'?[{...robot,heading:directionNames.indexOf(compass)}]:headings.map((_,heading)=>({...to,heading}));
+  for(const view of views)for(const slot of visibleCells({...run.room,objects:run.observedObjects,robot:view}))if(!known.has(slot))seen.add(slot);
+  return seen.size;
+}
+function stepsTo(run,goal){
+  const known=new Set(run.known),view=clearingView(run),steps=new Map([[key(goal.x,goal.y),0]]),queue=[goal];
+  for(let from=queue.shift();from;from=queue.shift())for(const [dx,dy] of headings){
+    const to={x:from.x+dx,y:from.y+dy},slot=key(to.x,to.y);
+    if(steps.has(slot)||!known.has(slot)||!inside(run.room,to.x,to.y))continue;
+    const object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,to));
+    if(object?.type==='door'?!object.open&&!view.canPass(object,from):blocksMovement(object))continue;
+    steps.set(slot,steps.get(key(from.x,from.y))+1);queue.push(to);
+  }
+  return steps;
+}
+function directionCandidates(run){
+  const {robot}=run.room,view=clearingView(run),candidates=[];
+  for(const [,offset] of sides){
     const heading=(robot.heading+offset)%4,[dx,dy]=headings[heading],to={x:robot.x+dx,y:robot.y+dy};
     if(!inside(run.room,to.x,to.y))continue;
     const state=tileState(run,to),object=run.observedObjects.find(item=>onFloor(item)&&sameTile(item,to));
@@ -757,13 +787,35 @@ function instructedCandidates(run){
     if(unknown&&(run.scanned[key(robot.x,robot.y)]??[]).includes(heading))continue;
     const step=heading===robot.heading?stepToward(run,heading):{...turnToward(robot.heading,heading),...(unknown?{}:{toward:heading})};
     if(!step)continue;
-    const around=turn=>{const [ax,ay]=headings[(heading+turn+4)%4];return tileState(run,{x:to.x+ax,y:to.y+ay});};
-    candidates.push({...step,option:{direction:side,compass:directionNames[heading],purpose:unknown?'look at an unknown tile':door?'open the door and go through'
-      :furniture?`move the ${object.type} aside and go through`:'go one tile',
-      to,tile:state,...(furniture?{furniture:true}:{}),timesUsed:memory.traversals[`${key(robot.x,robot.y)}>${key(to.x,to.y)}`]??0,visited:run.visited.includes(key(to.x,to.y)),
-      ...(unknown?{}:{afterwards:{left:around(-1),ahead:around(0),right:around(1)}})}});
+    candidates.push({...step,option:sideOption(run,heading)});
   }
   return candidates;
+}
+// The route planner only suggests. Its step comes first, followed by every other possible direction,
+// so the model decides. Without anything new for a long time the suggestion alone remains, which
+// leads the robot back to unexplored ground instead of letting it wander.
+function openCandidates(run,suggested,hint,extras){
+  const {robot}=run.room,memory=run.pilotMemory;
+  if(['report_findings','stop','pick_up'].includes(suggested.action))return [suggested];
+  const next=hint.path?.[1],target=run.observedObjects.find(object=>object.id===suggested.targetId);
+  const toward=tile=>headings.findIndex(([dx,dy])=>key(robot.x+dx,robot.y+dy)===tile);
+  const heading=suggested.action==='turn'?(next&&toward(next)>=0?toward(next):(robot.heading+(suggested.direction==='counterclockwise'?3:1))%4)
+    :target&&onFloor(target)?toward(key(target.x,target.y)):suggested.action==='move'?robot.heading:-1;
+  if(heading>=0){
+    const [dx,dy]=headings[heading];
+    if(inside(run.room,robot.x+dx,robot.y+dy)){
+      suggested.option=sideOption(run,heading);
+      if(suggested.action==='turn'&&!next)suggested.option.purpose='look this way';
+      else if(suggested.action==='turn'&&!suggested.option.furniture)suggested.toward=heading;
+    }
+  }
+  // Being asked again in the same pose with nothing new since is a circle. Step in sooner each time
+  // the robot had to be led back. The suggestion then stays the only choice until there is progress.
+  const here=robotKey(run),circling=memory.asked[here]!==undefined&&memory.asked[here]!==run.sequence;
+  if(circling||memory.stepsWithoutProgress>=Math.max(4,stallLimit>>memory.stalls))memory.stalled=true;
+  if(memory.stalled)return [suggested];
+  memory.asked[here]=run.sequence;
+  return [suggested,...directionCandidates(run).filter(({option})=>option.direction!==suggested.option?.direction),...extras];
 }
 
 // Being back in the same pose with nothing new means the rule leads in circles.
@@ -782,11 +834,23 @@ function ruleCandidates(run){
   // The map decides where the rule is useful: only directions that lead to something new count.
   // Without one, the route planner takes the direct way to the next unexplored place.
   const goals=unexploredTiles(run),open=openFloor(run),free=[...goals].some(tile=>open.has(tile));
-  const fresh=instructedCandidates(run).filter(({option})=>option.furniture||option.tile==='unknown'||(free&&!option.visited));
+  const fresh=directionCandidates(run).filter(({option})=>option.furniture||option.tile==='unknown'||(free&&!option.visited));
   // Lifting is only worth it here when no free direction leads to something new.
   const walkable=fresh.filter(({option})=>!option.furniture);
   if(!fresh.length)memory.detour=true;
   return walkable.length?walkable:fresh;
+}
+// The goal the model gets is where the robot has to go next, with the reason. For a lock that
+// needs tools this is the kit at the entry: heading for the door without them leads nowhere.
+const reasons={evidence:'An unrecorded target was seen there.',explore:'Unknown tiles can be seen from there.',look:'Something new may be seen from there.',
+  scan:'Unknown tiles may be seen from here in another direction.',approach_obstacle:'Furniture there is in the way and can be moved.',
+  relocate:'Moving the furniture next to the robot opens or shortens the way there.',clear_path:'Moving furniture clears the way there.',
+  surroundings:'Tiles around the findings are still unseen.',return:'The search is finished and the run ends there.'};
+function purpose(run,{goal,strategy}){
+  if(strategy!=='tools'||run.inventory.doorTools)return {goal,strategy,...(reasons[strategy]?{why:reasons[strategy]}:{})};
+  const {x,y}=run.specification.room.configuration.robot;
+  return {goal:{x,y},strategy,lock:{x:goal.x,y:goal.y},
+    why:`The locked door at (${goal.x}, ${goal.y}) cannot be opened without the door tools. They are at the entry (${x}, ${y}). Fetch them first.`};
 }
 export function simulationPilotTurn(run){
   const perception=observe(run),pose={...run.room.robot},options=run.specification.simulationOptions;
@@ -828,13 +892,21 @@ export function simulationPilotTurn(run){
 
   const finish=headingHome||(run.confirmed.length&&!captures.length&&!ruled.length&&!hint.action);
   const inspection=finish&&inspectNearby(run);
+  // Carry out the direction the model chose. It is asked again as soon as the robot sees something new.
+  const chosen=!ruled.length&&!captures.length&&memory.heading!==null&&memory.stepsWithoutProgress?stepToward(run,memory.heading):null;
+  const known=run.observedObjects.some(object=>object.type==='door'&&object.locked&&!object.open);
+  const extras=candidates.filter(choice=>choice!==hintedAction&&(choice.action==='use_door_tools'||choice.action==='pick_up'&&known));
+  let suggested=null;
   if(inspection){
-    candidates=[inspection];
+    suggested=inspection;
+    candidates=chosen?[chosen]:openCandidates(run,inspection,{path:paths.get(inspection)},[]);
   }else if(finish){
+    if(!run.returning)Object.assign(memory,{stepsWithoutProgress:0,stalled:false,asked:{}});
     const {decision,...choice}=returnPlan(run);
+    suggested=choice;
     if(choice.action==='move'&&reversing)choice.backtrack={strategy:'return',goal:{x:start.x,y:start.y}};
     if(decision?.selected)paths.set(choice,paths.get(decision.selected));
-    candidates=[choice];
+    candidates=chosen?[chosen]:openCandidates(run,choice,{path:paths.get(choice)},[]);
   }else if(captures.length){
     candidates=captures;
   }else if(ruled.length){
@@ -842,19 +914,27 @@ export function simulationPilotTurn(run){
   }else{
     if(hintedAction&&hint.path)paths.set(hintedAction,hint.path);
     if(hintedAction&&hint.decision)hintedAction.decision=hint.decision;
-    candidates=candidates.filter(choice=>choice===hintedAction);
-    if(!candidates.length)candidates=[{action:'stop',reason:hint.stopReason??'pilot_stopped'}];
+    suggested=hintedAction??null;
+    candidates=!suggested?[{action:'stop',reason:hint.stopReason??'pilot_stopped'}]:chosen?[chosen]:openCandidates(run,suggested,hint,extras);
   }
   const map={observedCells:run.known,visitedCells:run.visited,scannedHeadings:run.scanned,
     objectsByCell:Object.fromEntries(run.observedObjects.filter(onFloor).map(object=>[key(object.x,object.y),object])),
     windows:run.observedObjects.filter(object=>!onFloor(object)),
     previousTile:memory.previousTile,traversals:memory.traversals,stepsWithoutProgress:memory.stepsWithoutProgress};
-  const hintIndex=candidates.indexOf(hintedAction);
-  const guidance=inspection?{goal:run.findings.at(-1).position,strategy:'surroundings',choice:0}:run.returning?{goal:{x:start.x,y:start.y},strategy:'return',choice:0}:hintIndex<0?null:{goal:hint.goal,strategy:hint.strategy,choice:hintIndex};
+  const hintIndex=candidates.indexOf(suggested??hintedAction);
+  const guidance=candidates[0]===chosen||hintIndex<0?null:{...purpose(run,inspection?{goal:run.findings.at(-1).position,strategy:'surroundings'}
+    :run.returning?{goal:{x:start.x,y:start.y},strategy:'return'}:{goal:hint.goal,strategy:hint.strategy}),choice:hintIndex};
+  const steps=guidance?.goal?stepsTo(run,guidance.goal):null;
+  for(const {option} of candidates)if(option){
+    option.newTiles=newTiles(run,option);
+    const left=option.tile==='unknown'?undefined:steps?.get(key(option.to.x,option.to.y));
+    if(left!==undefined)option.stepsToGoal=left;
+  }
   const moved=run.clearing.history;
-  return {revision:run.missionRevision,candidates,observation:{pose,
-    ...(instructions?{instructions,facing:directionNames[pose.heading],surroundings:Object.fromEntries(sides.map(([side,offset])=>{
-      const [ax,ay]=headings[(pose.heading+offset)%4];return [side,tileState(run,{x:pose.x+ax,y:pose.y+ay})];}))}:{}),
+  return {revision:run.missionRevision,candidates,observation:{phase:inspection?'surroundings':run.returning?'return':'search',pose,
+    ...(instructions?{instructions}:{}),ruleActive:candidates===ruled,...(chosen&&candidates[0]===chosen?{continuing:true}:{}),
+    facing:directionNames[pose.heading],surroundings:Object.fromEntries(sides.map(([side,offset])=>{
+      const [ax,ay]=headings[(pose.heading+offset)%4];return [side,tileState(run,{x:pose.x+ax,y:pose.y+ay})];})),
     ...(moved.length?{movedObjects:moved}:{}),start,smoke:run.room.smoke,
     visible:perception.visible,map,guidance,
     actionAttempts:candidates.map(choice=>memory.choices[pilotChoiceKey(pose,choice)]??0),
@@ -864,6 +944,9 @@ export function simulationPilotTurn(run){
     constraints:run.specification.intent?.hardConstraints,stepsRemaining:options.stepLimit-run.autonomousSteps,
     recent:run.events.slice(-12).map(event=>({action:event.action,targetId:event.targetId,pose:event.pose,code:event.response.code}))}};
 }
+
+// The planner's comparison of routes stays in the browser. The model gets the resulting suggestion.
+export const pilotMessage=({candidates,...input})=>({...input,candidates:candidates.map(({decision,...choice})=>choice)});
 
 // Put the next intended way on the robot's map before it moves.
 export function announcePlan(run,choice){
@@ -907,7 +990,10 @@ export function applyPilotChoice(run,choice,trigger='ai_simulation'){
   const plan=run.clearing.plan,unfinished=plan?.moves.some((move,index)=>index>=plan.done
     &&!run.observedObjects.some(object=>object.id===move.objectId&&sameTile(object,move.to)));
   if(!unfinished&&event.perceptionAfter.visible.some(tile=>!before.has(tile)))memory.detour=false;
-  if(changedWorld||newGround){memory.stepsWithoutProgress=0;memory.trail=[];}
+  if(changedWorld||newGround){
+    if(memory.stalled){memory.stalls++;memory.stalled=false;}
+    memory.stepsWithoutProgress=0;memory.trail=[];memory.asked={};
+  }
   else memory.stepsWithoutProgress++;
   return event;
 }
