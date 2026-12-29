@@ -19,7 +19,7 @@ public interface LanguageModelGateway {
             case TEXT -> request.purpose() == InferencePurpose.SUMMARY
                     ? summariseOffline(request.messages()) : complete(request.messages());
             case JSON, JSON_OBJECT -> switch (request.purpose()) {
-                case EXTRACTION -> String.valueOf(extract(request.messages()));
+                case EXTRACTION, SIMULATION -> String.valueOf(extract(request.messages()));
                 case SUMMARY -> String.valueOf(summarise(request.messages()));
                 default -> complete(request.messages());
             };

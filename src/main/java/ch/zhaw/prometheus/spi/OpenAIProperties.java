@@ -21,17 +21,21 @@ public class OpenAIProperties {
         if ((key != null && !key.isBlank()) || !java.nio.file.Files.isRegularFile(file)) return;
         String localKey = java.nio.file.Files.readString(file).strip();
         if (localKey.isEmpty()) return;
+        useLocalKey(localKey);
+    }
+
+    void useLocalKey(String localKey) {
         key = localKey;
         openaivsazureopenai = OPENAI;
         url = "https://api.openai.com/v1/chat/completions";
         if (model == null || model.isBlank()) {
-            model = "gpt-4.1-mini";
-            // Mission chat and AI pilot need reliable instruction following. An explicit route still wins.
-            if (!routes.containsKey(InferencePurpose.EXTRACTION)) {
+            model = "gpt-6-luna";
+            // The AI pilot reasons more than the rest. An explicit route still wins.
+            for (InferencePurpose purpose : InferencePurpose.values()) {
                 var route = new InferenceRoute();
-                route.setModel("gpt-5.2");
-                route.setReasoningEffort("none");
-                routes.put(InferencePurpose.EXTRACTION, route);
+                route.setModel(model);
+                route.setReasoningEffort(purpose == InferencePurpose.SIMULATION ? "high" : "low");
+                routes.putIfAbsent(purpose, route);
             }
         }
     }

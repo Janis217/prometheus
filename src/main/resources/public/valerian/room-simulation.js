@@ -3,7 +3,7 @@ import {variableTypes,onFloor,validateSightRange,headings,directionNames,inside,
 export {shapes,headings,inside,createRoom,wallSlot,place,visibleCells} from './room-world.js?v=nearby-20';
 import {createActionRequest,doorToolKitId,isSearchTarget,targetTypes,nearbyCells} from './simulation-actions.js?v=nearby-20';
 import {planClearing,reachableWithoutFurniture} from './clearing-planner.js?v=nearby-20';
-import {executeSimulationAction,smokeStopRequired} from './simulation-action-executor.js?v=nearby-20';
+import {executeSimulationAction,smokeStopRequired} from './simulation-action-executor.js?v=coord-1';
 const key=(x,y)=>`${x},${y}`;
 const sameTile=(a,b)=>a?.x===b?.x&&a?.y===b?.y;
 // Movement and rotation scale with speed. Door and manipulation costs are fixed.
@@ -32,6 +32,16 @@ function resolvePositions(room,random){
     delete item.candidatePositions;
   }
 }
+// Reset the same stream for each arm. This covers room generation and planner tie breaks.
+function seeded(seed){
+  return ()=>{
+    seed=(seed+0x6D2B79F5)>>>0;
+    let x=Math.imul(seed^(seed>>>15),seed|1);
+    x^=x+Math.imul(x^(x>>>7),x|61);
+    return ((x^(x>>>14))>>>0)/4294967296;
+  };
+}
+
 export const defaultSimulationOptions = Object.freeze({version:1,searchGoal:'first',evidence:'photo',doors:'open_unlocked',stepLimit:512,startWithDoorTools:false});
 export function simulationOptions(input){
   if(input==null)return {...defaultSimulationOptions};
@@ -41,11 +51,16 @@ export function simulationOptions(input){
     throw new Error('Choose valid simulation controls: first/all, photo/observation, door policy and a whole-number step limit from 1 to 512.');
   return {version:1,searchGoal:input.searchGoal,evidence:input.evidence,doors:input.doors,stepLimit:input.stepLimit,startWithDoorTools:input.startWithDoorTools??false};
 }
-export function startSimulation(room, specification, {beforeAction=null,random=Math.random}={}) {
+export function startSimulation(room, specification, {beforeAction=null,seed=null,random=Math.random}={}) {
+  if(seed!==null){
+    if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw Error('Invalid room seed.');
+    random=seeded(seed);
+  }
   if(beforeAction!==null&&typeof beforeAction!=='function')throw new Error('Simulation beforeAction must be a function.');
   if (!specification || !['inspect_room_for_printed_fire_indicator','inspect_room_for_objects'].includes(specification.task)
     || specification.specificationStatus !== 'reviewable') throw new Error('Complete and review a supported task first.');
   const bound = structuredClone(specification);
+  if(seed!==null)bound.seed=seed;
   validateSmokeSchedule(room);validateSightRange(room);
   const moves=obstacleMoves(room);
   room=structuredClone(room);
@@ -68,11 +83,19 @@ export function startSimulation(room, specification, {beforeAction=null,random=M
   if(moves.length)room.obstacleMoves=moves;
   bound.simulationOptions=simulationOptions(specification.simulationOptions);
   const preferences=bound.intent?.preferences;
+  // Each heavy object gets its own sequence, independent of route choices and other objects.
+  const obstacleDraws=new Map();
+  if(seed!==null)for(const object of room.objects){
+    const id=Number(object.id.slice('object-'.length));
+    obstacleDraws.set(object.id,seeded(seed^Math.imul(id,0x9e3779b1)));
+  }
   bound.room = {...bound.room,configuration:structuredClone(room),binding:'browser_local_snapshot'};
   bound.execution = {mode:'simulation_only',started:true,roomSimulatorReady:true};
   return {room:structuredClone(room), missionRevision:specification.missionRevision,
     roomRevision:room.revision, simulation:true, phase:'running', events:[], known:[], visited:[], photographed:[],
     inventory:{doorTools:bound.simulationOptions.startWithDoorTools},
+    initialInventory:{doorTools:bound.simulationOptions.startWithDoorTools},
+    obstacleRandom:id=>(obstacleDraws.get(id)??random)(),
     damage:{robot:0,objects:{}},immovableObstacles:[],failedRelocations:[],relocationBlocked:false,clearing:{plan:null,attempts:{},known:0,history:[]},
     observedObjects:[], findings:[], beforeAction, confirmed:[], failedDoors:[], resistantDoors:[], avoidedDoors:[], skippedLockedDoors:[], scanned:{}, autonomousSteps:0,
     specification:bound, currentAction:'hold', sequence:0, random, routeChoice:null,

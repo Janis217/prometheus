@@ -104,7 +104,10 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     const draft=page.getByTestId('mission-chat-draft');
     const status=page.getByTestId('mission-chat-status'),review=page.getByTestId('mission-chat-review');
     const say=async text=>{await input.fill(text);await send.click();};
+    const opening=page.waitForResponse(response=>response.url().endsWith('/mission-chat')&&response.ok());
     await say("Find this room's indicator.");
+    const {baseline}=await (await opening).json();
+    expect(baseline.intent.target).toBe('printed_fire_indicator');
     const messages=page.getByTestId('mission-chat-messages');
     await expect(messages).toContainText('Clean flow room, revision 1');
     await expect(review).toContainText('Find printed fire indicator');
@@ -133,8 +136,9 @@ test('room-backed mission chat saves the reviewed payload and reopens it in the 
     await expect(status).toHaveText('Should the robot avoid all closed doors or try opening unlocked doors?');
     const turn=page.waitForResponse(response=>response.url().endsWith('/mission-chat')&&response.ok());
     await say('Avoid all closed doors.');
-    const {expectedRevision,feedback}=await (await turn).json();
-    const reviewed={expectedRevision,savedMission:feedback.review};
+    const {expectedRevision,feedback,clarificationCount}=await (await turn).json();
+    const reviewed={expectedRevision,savedMission:{...feedback.review,clarificationCount,
+      baseline:{initialMessage:"Find this room's indicator.",intent:baseline.intent,simulationOptions:baseline.simulationOptions}}};
     await writeFile(test.info().outputPath('reviewed-mission.json'),JSON.stringify(reviewed,null,2));
     await expect(review).toBeVisible();
     await expect(review).toContainText('Clean flow mission · Clean flow room, revision 1');

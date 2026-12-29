@@ -205,7 +205,7 @@ test('the player follows the AI when it turns down the planner and rides out a s
     const turn=route.request().postDataJSON();requests.push(turn);
     if(requests.length===1)return route.fulfill({status:502,json:{}});
     const other=requests.length===2?turn.candidates.length-1:0;
-    return route.fulfill({json:{choice:other,reason:'I prefer another way.'}});
+    return route.fulfill({json:{choice:other,reason:'I prefer another way.',model:'test-pilot'}});
   });
   await openPlayer(page,{review:{...savedReview(),aiSimulation:true}});
   await page.locator('#start').click();
@@ -218,4 +218,14 @@ test('the player follows the AI when it turns down the planner and rides out a s
   expect(requests[1].candidates.length).toBeGreaterThan(1);
   expect(requests[1].observation.guidance.choice).toBe(0);
   await expect(page.getByRole('region',{name:'Robot thinking'})).toContainText('I prefer another way.');
+  const download=page.waitForEvent('download');
+  await page.locator('#export-run').click();
+  const report=JSON.parse(await readFile(await (await download).path(),'utf8'));
+  const selected=report.events.find(e=>e.pilotDecision?.asked);
+  expect(selected.pilotDecision.input).toEqual(requests[1]);
+  expect(selected.pilotDecision.choice).toBe(requests[1].candidates.length-1);
+  expect(selected.pilotDecision.reason).toBe('I prefer another way.');
+  expect(selected.response.requestId).toBe(selected.call.id);
+  expect(report.summary.models).toEqual(['test-pilot']);
+  expect(report.summary.aiDecisions).toBe(requests.length-1);
 });

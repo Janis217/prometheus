@@ -1,0 +1,122 @@
+{
+  "format": "prometheus.room-scenario",
+  "version": 1,
+  "room": {
+    "schemaVersion": 1,
+    "revision": 16,
+    "shape": "rectangle",
+    "width": 8,
+    "height": 5,
+    "smoke": false,
+    "robot": {
+      "x": 0,
+      "y": 2,
+      "heading": 1
+    },
+    "objects": [
+      {
+        "id": "object-1",
+        "type": "fire_picture",
+        "x": 1,
+        "y": 1
+      },
+      {
+        "id": "object-2",
+        "type": "fire_picture",
+        "x": 7,
+        "y": 3
+      },
+      {
+        "id": "object-3",
+        "type": "window",
+        "x": 1,
+        "y": 0,
+        "side": "north"
+      },
+      {
+        "id": "object-4",
+        "type": "window",
+        "x": 7,
+        "y": 4,
+        "side": "east"
+      },
+      {
+        "id": "object-5",
+        "type": "wall",
+        "x": 3,
+        "y": 0
+      },
+      {
+        "id": "object-6",
+        "type": "door",
+        "x": 3,
+        "y": 1,
+        "open": false,
+        "locked": false
+      },
+      {
+        "id": "object-7",
+        "type": "wall",
+        "x": 3,
+        "y": 2
+      },
+      {
+        "id": "object-8",
+        "type": "door",
+        "x": 3,
+        "y": 3,
+        "open": false,
+        "locked": true,
+        "toolsCanOpen": true
+      },
+      {
+        "id": "object-9",
+        "type": "wall",
+        "x": 3,
+        "y": 4
+      },
+      {
+        "id": "object-10",
+        "type": "chair",
+        "x": 2,
+        "y": 3
+      },
+      {
+        "id": "object-11",
+        "type": "table",
+        "x": 5,
+        "y": 2
+      },
+      {
+        "id": "object-12",
+        "type": "extinguisher",
+        "x": 4,
+        "y": 0
+      },
+      {
+        "id": "object-13",
+        "type": "first_aid_kit",
+        "x": 6,
+        "y": 4
+      },
+      {
+        "id": "object-14",
+        "type": "exit_sign",
+        "x": 0,
+        "y": 4
+      },
+      {
+        "id": "object-15",
+        "type": "alarm",
+        "x": 7,
+        "y": 0
+      },
+      {
+        "id": "object-16",
+        "type": "picture",
+        "x": 5,
+        "y": 4
+      }
+    ]
+  }
+}

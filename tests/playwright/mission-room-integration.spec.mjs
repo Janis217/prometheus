@@ -99,7 +99,7 @@ test('named missions preserve selected room snapshots across reload, library edi
 
     // Preview/restoration works even after local library data has been removed.
     await page.evaluate(()=>localStorage.removeItem('prometheus.room-library.v1'));
-    await page.reload();await expect(page.getByTestId('saved-mission-room-preview')).toContainText('smoke on');
+    await page.reload();await expect(page.getByTestId('saved-mission-room-preview')).toContainText('smoke from start');
     const restoredPopup=page.waitForEvent('popup');await page.getByTestId('mission-run-external').click();const restored=await restoredPopup;
     await expect(restored.locator('#start')).toBeEnabled();await restored.locator('#start').click();await restored.locator('#pause').click();
     await restored.locator('#stop').click();const exported=restored.waitForEvent('download');await restored.locator('#export-run').click();

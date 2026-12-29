@@ -7,6 +7,25 @@ import com.google.gson.*;
 import ch.zhaw.prometheus.model.Storage;
 
 class SavedMissionDetailsTest {
+    @Test void pairedMissionKeepsIndependentSettingsAndCleansUpPromptChunks() {
+        var input = details(room());
+        var intent = new SavedMissionDetails.MissionIntent(1d, input.room().id(), 2d, "Find printed fire indicator",
+                "chair", new SavedMissionDetails.Preferences("high","balanced","balanced"),
+                new SavedMissionDetails.HardConstraints(false,false,true));
+        var baseline = new SavedMissionDetails.Baseline("<&🚒".repeat(500), intent,
+                new SavedMissionDetails.SimulationOptions(1,"all","observation","open_unlocked",80));
+        var storage = new Storage();
+        SavedMissionDetails.write(storage, new SavedMissionDetails.Input(input.name(), input.room(), null, intent, baseline), 1);
+        var saved = SavedMissionDetails.read(storage.toMap());
+        assertEquals(baseline, saved.baseline());
+        assertEquals("photo", saved.simulationOptions().evidence());
+        storage.toMap().values().forEach(value -> assertTrue(value.toString().length() <= 2048));
+        assertThrows(IllegalArgumentException.class, () -> SavedMissionDetails.validate(
+                new SavedMissionDetails.Input(input.name(), details(room()).room(), null, null, baseline)));
+        SavedMissionDetails.write(storage, input, 2);
+        assertNull(SavedMissionDetails.read(storage.toMap()).baseline());
+        assertTrue(storage.toMap().keySet().stream().noneMatch(k -> k.contains(".baseline.")));
+    }
     @Test void smokeScheduleAndResponseRoundTripWhileLegacyMissionsContinue() {
         var doc=room();
         var layout=doc.getAsJsonObject("room");

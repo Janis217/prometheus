@@ -139,12 +139,12 @@ const functions={
     const elapsedSeconds=relocationSeconds(target);
     if(!isLightObstacle(target)){
       const knownImmovable=run.immovableObstacles.includes(target.id);
-      if(knownImmovable||run.random()<0.25){
+      if(knownImmovable||run.obstacleRandom(target.id)<0.25){
         if(!knownImmovable)run.immovableObstacles.push(target.id);
         return outcome('blocked','OBSTACLE_IMMOVABLE','The obstacle is too heavy to move.',
           {objectId:target.id,type:target.type,from,to:from,elapsedSeconds:knownImmovable?0:3});
       }
-      const roll=run.random(), damage={object:roll<0.02,robot:roll>=0.02&&roll<0.03};
+      const roll=run.obstacleRandom(target.id), damage={object:roll<0.02,robot:roll>=0.02&&roll<0.03};
       if(damage.object)run.damage.objects[target.id]=(run.damage.objects[target.id]??0)+1;
       if(damage.robot)run.damage.robot++;
       Object.assign(target,destination);

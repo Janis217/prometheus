@@ -1,5 +1,5 @@
 import {roomIcon,drawRoomIcon,drawWalls,drawWindows,doorLegend} from './room-icons.js?v=nearby-20';
-import {listLibraryRooms,loadLibraryRoom} from './room-library.js?v=nearby-20';
+import {listLibraryRooms,loadLibraryRoom,saveLibraryRoom,libraryKey} from './room-library.js?v=nearby-20';
 import {parseScenario,scenarioDocument} from './room-artifacts.js?v=nearby-20';
 import {inside,simulationOptions} from './room-simulation.js?v=nearby-20';
 import {floorAt,windowsAt,candidateAt} from './room-world.js?v=nearby-20';
@@ -55,6 +55,7 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
     <label class="form-label d-block">Mission name<input type="text" maxlength="80" class="form-control" data-testid="mission-name"></label>
     <label class="form-label d-block">Saved room<select class="form-select" data-testid="mission-saved-room"></select></label>
     <button type="button" class="btn btn-outline-ink btn-sm my-2" data-testid="mission-rooms-refresh">Refresh rooms</button>
+    ${compact?'<button type="button" class="btn btn-outline-ink btn-sm my-2" data-testid="mission-test-room">Use Station 7 test room</button>':''}
     <div data-testid="mission-room-preview"></div>
     <fieldset data-testid="mission-simulation-controls"><legend class="h6">Simulation instructions</legend>
       <label class="form-label d-block">Search goal<select class="form-select" data-option="searchGoal"><option value="first">First match</option><option value="all">All reachable matches</option></select></label>
@@ -113,6 +114,29 @@ export function mountMissionRoomPicker(root,draft,{defaultName='',compact=false,
     }catch(error){status.textContent=error.message;select.value=selected?key(selected):'';}
   };
   find('mission-rooms-refresh').onclick=refresh;refresh();
+  if(compact){
+    const sample=find('mission-test-room');
+    sample.onclick=async()=>{
+      sample.disabled=true;
+      try{
+        const response=await fetch(new URL('./station-7.json',import.meta.url));
+        if(!response.ok)throw Error('Could not load the Station 7 test room. Try again.');
+        const room=parseScenario(await response.text());
+        const label='Station 7 · Training room';
+        const useRoom=()=>{
+          const existing=listLibraryRooms(localStorage).find(item=>item.name===label
+            &&JSON.stringify(loadLibraryRoom(localStorage,item.id).room)===JSON.stringify(room));
+          const record=existing??saveLibraryRoom(localStorage,{name:label,room});
+          return savedRoomSelection(localStorage,record.id,record.revision);
+        };
+        selected=await navigator.locks.request(libraryKey,useRoom);
+        if(!name.value)name.value=defaultName;
+        refresh();changed();
+        status.textContent='Station 7 selected. You can also open it in the room builder.';
+      }catch(error){status.textContent=error.message;}
+      finally{sample.disabled=false;}
+    };
+  }
   return {setDoorTools(carry){
     root.querySelector('[data-option="startWithDoorTools"]').value=String(carry);
   },read(){

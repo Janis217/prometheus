@@ -114,4 +114,32 @@ class MissionSupervisorAuthenticationUnitTest {
         ((DisasterMissionPolicy)agent.getCurrentState().ownPolicy()).reset();
         assertNull(service.read(agentId,"TEST").savedMission());
     }
+    @Test void revisingAMissionInTheSameRoomKeepsItsSinglePromptBaseline(){
+        var service=service(false);var agent=new DisasterMissionConfiguration().createAgent();
+        when(agents.findById(agentId)).thenReturn(Optional.of(agent));
+        String layout="""
+                {"format":"prometheus.room-scenario","version":1,"room":{"schemaVersion":1,"shape":"square","width":6,"height":6,
+                "revision":0,"smoke":false,"robot":{"x":0,"y":0,"heading":1},"objects":[]}}
+                """;
+        var room=new SavedMissionDetails.Room(UUID.randomUUID().toString(),1,"Training room",layout);
+        var other=new SavedMissionDetails.Room(room.id(),2,"Training room",layout);
+        var first=new SavedMissionDetails.SimulationOptions(1,"first","photo","open_unlocked",512);
+        var all=new SavedMissionDetails.SimulationOptions(1,"all","observation","open_unlocked",512);
+        var baseline=new SavedMissionDetails.Baseline("Find a chair",intent(room),first);
+        var saved=service.saveChat(agentId,"TEST",new MissionReviewService.ChatConfiguration(0,
+                new SavedMissionDetails.Input("Mission",room,all,intent(room),baseline)));
+        assertEquals(baseline,saved.savedMission().baseline());
+        assertEquals("all",saved.savedMission().simulationOptions().searchGoal());
+        var revised=service.saveChat(agentId,"TEST",new MissionReviewService.ChatConfiguration(1,
+                new SavedMissionDetails.Input("Mission",room,first,intent(room))));
+        assertEquals(baseline,revised.savedMission().baseline());
+        assertEquals("first",revised.savedMission().simulationOptions().searchGoal());
+        // The baseline is bound to its room revision and cannot describe another one.
+        assertNull(service.saveChat(agentId,"TEST",new MissionReviewService.ChatConfiguration(2,
+                new SavedMissionDetails.Input("Mission",other,first,intent(other)))).savedMission().baseline());
+    }
+    private static SavedMissionDetails.MissionIntent intent(SavedMissionDetails.Room room){
+        return new SavedMissionDetails.MissionIntent(1d,room.id(),(double)room.revision(),"Find printed fire indicator","chair",
+                new SavedMissionDetails.Preferences("high","balanced","balanced"),new SavedMissionDetails.HardConstraints(false,false));
+    }
 }

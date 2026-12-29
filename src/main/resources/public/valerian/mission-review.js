@@ -1,13 +1,27 @@
 import { targetNames } from './simulation-actions.js?v=nearby-20';
 import { missionText, executionText, eventText, supportedDemo } from './mission-presentation.js';
 import { mountMissionWizard } from './mission-wizard.js';
-import { mountMissionChat } from './mission-chat.js?v=nearby-20';
+import { mountMissionChat } from './mission-chat.js?v=training-1';
 import { taskSpecification, taskSpecificationText } from './task-specification.js?v=nearby-20';
 import { renderRoomPreview } from './mission-rooms.js?v=nearby-20';
+import {
+  ensureCoordinationStyles,
+  deriveWorkflowState,
+  renderWorkflowIndicator,
+  hasCompletedSimulationRun,
+  buildTransparentReview,
+  renderTransparentSections,
+  buildMissionReviewJson,
+  buildPairedExportJson,
+  downloadJsonFile,
+  loadMissionCoordinationMeta,
+} from './mission-coordination.js?v=nearby-20';
 
 // Credentials stay in the password field only; never in storage, URLs or technical details.
 export function mountMissionReview(root, getScope, {createNew,openSaved,separateSimulation=false} = {}) {
+  ensureCoordinationStyles();
   root.innerHTML = `<h2 class="h5">Mission workspace</h2>
+    <div data-testid="mission-workflow-indicator"></div>
     <a href="rooms.html" target="_blank" rel="noopener" class="btn btn-outline-ink btn-sm mb-2" data-testid="mission-build-room">Create simulation room ↗</a>
     <p class="small" data-testid="mission-agent-identity"></p>
     <div class="d-flex flex-wrap gap-2 mb-2">
@@ -21,6 +35,12 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     <div class="d-flex gap-2 my-2"><button type="button" class="btn btn-primary" data-testid="mission-run-external" hidden>Run simulation</button><button type="button" class="btn btn-outline-ink" data-testid="mission-edit" hidden>Edit mission</button></div>
     <p role="status" data-testid="mission-run-status"></p>
     <a class="small" data-testid="mission-run-same-tab" hidden>Open simulation in this tab</a>
+    <section class="mc-saved-review-panel" aria-label="Saved mission specification and baseline comparison" data-testid="saved-mission-coordination" hidden>
+      <div data-saved-transparent></div>
+      <div class="mc-review-actions">
+        <button type="button" class="btn btn-outline-ink btn-sm" data-testid="saved-mission-download-json">Download mission JSON</button>
+      </div>
+    </section>
     <details data-testid="mission-extra-details" open><summary>Mission details and review</summary>
     <p class="fw-semibold mt-3">Current mission</p>
     <div data-testid="mission-readable-summary" style="white-space:pre-wrap" aria-live="polite">Connect to a mission agent to begin.</div>
@@ -65,7 +85,13 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     </details>`;
   const find = name => root.querySelector(`[data-testid="${name}"]`);
   const token = find('mission-review-token'), status = find('mission-review-status'), executionStatus = find('mission-execution-status');
-  let snapshot = null, execution = null, version = 0, busy = false, refreshing = false, events = [],listedScope=null,autoOpened=false;
+  const workflowHost = find('mission-workflow-indicator');
+  const savedCoordination = find('saved-mission-coordination');
+  const savedTransparentHost = savedCoordination.querySelector('[data-saved-transparent]');
+  const savedDownloadBtn = find('saved-mission-download-json');
+  let snapshot = null, execution = null, version = 0, busy = false, refreshing = false, events = [], listedScope = null, autoOpened = false;
+  let simulationLaunched = false, revisingFromReflection = false;
+  let chatState = { chatOpen: false, turnCount: 0, feedbackStatus: null, hasReview: false, hasDraft: false };
   if(separateSimulation){
     const developerInfo=find('mission-extra-details');
     developerInfo.open=false;
@@ -77,7 +103,7 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('mission-inline-simulation').hidden=true;
     find('mission-build-room').hidden=true;
     find('saved-mission-room-preview').hidden=true;
-    root.querySelector('h2').after(find('mission-guided-input'));
+    workflowHost.after(find('mission-guided-input'));
   }
   const current = () => {
     const scope = getScope();
@@ -86,6 +112,78 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
   };
   const mission = () => snapshot ? JSON.parse(snapshot.mission) : null;
   const credentialRequired = () => snapshot?.supervisorCredentialRequired !== false;
+  function renderWorkflow() {
+    const agentId = getScope().agentId;
+    const completedRun = hasCompletedSimulationRun(agentId, undefined, snapshot?.savedMission?.configuredRevision);
+    renderWorkflowIndicator(workflowHost, deriveWorkflowState({
+      chatOpen: chatState.chatOpen,
+      hasSavedMission: !!snapshot?.savedMission,
+      turnCount: chatState.turnCount,
+      feedbackStatus: chatState.feedbackStatus,
+      hasReview: chatState.hasReview,
+      hasDraft: chatState.hasDraft,
+      simulationLaunched,
+      hasCompletedRun: completedRun,
+      revisingFromReflection,
+      legacyExecutionPhase: execution?.phase ?? null,
+    }));
+  }
+  let renderedRevision = null;
+  function renderSavedCoordination() {
+    const saved = snapshot?.savedMission;
+    if (!separateSimulation || !saved?.intent || chatState.chatOpen) {
+      savedCoordination.hidden = true;
+      renderedRevision = null;
+      savedTransparentHost.replaceChildren();
+      return;
+    }
+    const revisionKey = getScope().agentId + '/' + saved.configuredRevision;
+    if (renderedRevision === revisionKey) return;
+    renderedRevision = revisionKey;
+    const meta = loadMissionCoordinationMeta(getScope().agentId);
+    const matchesMeta = meta && meta.revision === saved.configuredRevision && meta.roomId === saved.room?.id && meta.roomRevision === saved.room?.revision;
+    const choices = matchesMeta && Array.isArray(meta.choices) ? meta.choices : [];
+    const history = matchesMeta && Array.isArray(meta.history) ? meta.history : [];
+    const clarificationCount = Number.isInteger(saved.clarificationCount) && saved.clarificationCount >= 0
+      ? saved.clarificationCount
+      : (matchesMeta && Number.isInteger(meta.clarificationCount) ? meta.clarificationCount : 0);
+    const baseline = saved.baseline ?? null;
+    const baselineNote = matchesMeta ? meta.baselineNote ?? null : null;
+    const transparent = buildTransparentReview(saved, {
+      choices,
+      draft: {},
+      history,
+      baseline,
+      baselineNote,
+    });
+    renderTransparentSections(savedTransparentHost, transparent, {
+      testIdPrefix: 'saved-mission',
+      reviewed: saved,
+      onDownloadPair: baseline ? () => {
+        const pair = buildPairedExportJson(baseline, saved, {
+          opening: baseline.initialMessage,
+          clarificationCount,
+        });
+        if (pair) downloadJsonFile(pair, `mission-pair-${saved.name || 'room'}.json`);
+      } : null,
+    });
+    savedDownloadBtn.onclick = () => {
+      const m = mission();
+      const doc = buildMissionReviewJson(saved, {
+        expectedRevision: m?.revision ?? saved.configuredRevision ?? null,
+        workflowStage: hasCompletedSimulationRun(getScope().agentId, undefined, saved.configuredRevision) ? 'reflection' : 'execution',
+        choices,
+        draft: {},
+        history,
+        baseline,
+        baselineNote,
+        clarificationCount,
+        specification: taskSpecification(m, {savedRoom:saved.room, options:saved.simulationOptions, intent:saved.intent}),
+      });
+      downloadJsonFile(doc, `mission-specification-${saved.name || 'room'}.json`);
+    };
+    savedCoordination.hidden = false;
+  }
   function controls() {
     const m = mission(), phase = execution?.phase;
     const active = ['awaiting_acceptance','coordination','escalation'].includes(phase);
@@ -147,6 +245,8 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     find('mission-execution-timeline').replaceChildren(...events.map(event => {
       const item = document.createElement('li'); item.textContent = eventText(event); return item;
     }));
+    renderSavedCoordination();
+    renderWorkflow();
     controls();
   }
   async function request(suffix, options = {}) {
@@ -176,11 +276,25 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     render();
   }
   const inputRoot=find('mission-guided-input');
-  const setupInput=separateSimulation?mountMissionChat(inputRoot,{getSavedMission:()=>snapshot?.savedMission,
+  const setupInput=separateSimulation?mountMissionChat(inputRoot,{
+    getSavedMission:()=>snapshot?.savedMission,
+    getAgentId:()=>getScope().agentId,
+    isRevisingFromReflection:()=>revisingFromReflection,
+    showWorkflow:false,
+    onStateChange:next=>{
+      const wasOpen = chatState.chatOpen;
+      chatState = next;
+      if (wasOpen && !next.chatOpen) revisingFromReflection = false;
+      renderWorkflow();
+      if (snapshot?.savedMission) renderSavedCoordination();
+    },
     save:body=>saveConfiguration(body,'/mission-chat/review'),
     submit:async body=>{
       const response=await request('/mission-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      if(!response.ok)throw new Error('Could not update the draft. Your message is ready to retry.');
+      if(response.status===401)throw new Error('Access expired. Reconnect with your access code.');
+      if(response.status===400)throw new Error('The server could not read this room or draft. Refresh the room selection and retry.');
+      if(response.status===502)throw new Error('The AI service could not process this message. Your message is ready to retry.');
+      if(!response.ok)throw new Error(`Could not update the draft (HTTP ${response.status}). Your message is ready to retry.`);
       return response.json();
     }})
     :mountMissionWizard(inputRoot,{getMission:mission,getSavedMission:()=>snapshot?.savedMission,save:saveConfiguration});
@@ -202,6 +316,8 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
         if(!savedResponse.savedMission){await load();throw new Error('This server has not loaded the saved-room update. Restart the application, then review and save the mission again.');}
         if(body.savedMission.simulationOptions&&!savedResponse.savedMission.simulationOptions){await load();throw new Error('This server has not loaded simulation instructions. Restart the application, then review and save the mission again.');}
       }
+      simulationLaunched = false;
+      revisingFromReflection = false;
       token.value = ''; await load();
       try{await refreshSavedMissions();}catch(error){find('saved-missions-status').textContent=error.message;}
     } finally { busy = false; controls(); }
@@ -277,25 +393,54 @@ export function mountMissionReview(root, getScope, {createNew,openSaved,separate
     executionStatus.textContent = execution?.phase === 'closed' ? 'Result acknowledged. This simulation is complete.' : 'Simulation updated.';
   }, executionStatus); });
   find('mission-new').onclick = () => perform(async () => { await createNew(); }, status);
-  find('mission-edit').onclick=()=>setupInput.start();
+  find('mission-edit').onclick=()=>{
+    revisingFromReflection = hasCompletedSimulationRun(getScope().agentId);
+    setupInput.start();
+  };
   find('mission-run-external').onclick=()=>{
     if(find('mission-run-external').disabled)return;
     const tab=window.open(`simulation.html?mission=${encodeURIComponent(current().agentId)}&v=nearby-20`,'_blank');
-    if(tab){tab.opener=null;find('mission-run-status').textContent='Press Start in the simulation tab.';}
+    if(tab){
+      tab.opener=null;
+      simulationLaunched=true;
+      renderWorkflow();
+      find('mission-run-status').textContent='Press Start in the simulation tab.';
+    }
     else find('mission-run-status').textContent='Allow a new tab, then click Run simulation again.';
   };
+  find('mission-run-same-tab').onclick=()=>{
+    simulationLaunched=true;
+    renderWorkflow();
+  };
+  const syncRunState = () => { if (!root.hidden && snapshot) renderWorkflow(); };
+  window.addEventListener('storage', syncRunState);
+  window.addEventListener('focus', syncRunState);
   // Keep two operator windows synchronized without overwriting an open form's answers.
   const refresh = async () => {
     if (busy || refreshing || root.hidden || !getScope().agentId || !getScope().accessCode) return;
     refreshing = true;
-    try {await load();if(listedScope!==current().key)await refreshSavedMissions();if(separateSimulation&&!autoOpened&&snapshot){autoOpened=true;if(!snapshot.savedMission)setupInput.start();}} catch (error) {status.textContent = error.message;}
+    try {
+      await load();
+      if(listedScope!==current().key)await refreshSavedMissions();
+      if(separateSimulation&&!autoOpened&&snapshot){
+        autoOpened=true;
+        const params=new URLSearchParams(location.search);
+        const revise=params.get('agentId')===getScope().agentId&&params.get('revise')===String(snapshot.savedMission?.configuredRevision);
+        if(!snapshot.savedMission||revise){
+          if(revise)revisingFromReflection=true;
+          setupInput.start();
+        }
+      }
+    } catch (error) {status.textContent = error.message;}
     finally {refreshing = false;}
   };
   const timer = setInterval(refresh, 3000);
   timer.unref?.();
   render();
   return {refresh, clear() {
-    version++; busy = false; snapshot = null; execution = null; events = []; token.value = '';listedScope=null;autoOpened=false;find('mission-run-status').textContent='';
+    version++; busy = false; snapshot = null; execution = null; events = []; token.value = '';
+    listedScope = null; autoOpened = false; simulationLaunched = false; revisingFromReflection = false;
+    find('mission-run-status').textContent='';
     find('saved-missions').replaceChildren();find('saved-missions-status').textContent='';
     status.textContent = ''; executionStatus.textContent = ''; setupInput.clear(); render();
   }};

@@ -44,6 +44,47 @@ class InferenceRoutingUnitTest {
         assertFalse(decision.samplingParameters());
     }
 
+    @Test void localKeyUsesLunaWithLowReasoningAndHighForTheSimulationPilot() {
+        var properties = new OpenAIProperties();
+        properties.useLocalKey("offline-test");
+        for (InferencePurpose purpose : InferencePurpose.values()) {
+            var route = InferenceRouting.resolve(properties, purpose);
+            assertEquals("gpt-6-luna", route.model(), purpose.name());
+            assertEquals(purpose == InferencePurpose.SIMULATION ? "high" : "low", route.effort(), purpose.name());
+        }
+    }
+
+    @Test void localKeyKeepsExplicitRoutesAndModels() {
+        var explicit = new OpenAIProperties.InferenceRoute();
+        explicit.setModel("gpt-4.1-mini");
+        var routed = new OpenAIProperties();
+        routed.getRoutes().put(InferencePurpose.DECISION, explicit);
+        routed.useLocalKey("offline-test");
+        var decision = InferenceRouting.resolve(routed, InferencePurpose.DECISION);
+        assertEquals("gpt-4.1-mini", decision.model());
+        assertNull(decision.effort());
+
+        var modelled = new OpenAIProperties();
+        modelled.setModel("gpt-5.2");
+        modelled.useLocalKey("offline-test");
+        assertEquals("gpt-5.2", InferenceRouting.resolve(modelled, InferencePurpose.SIMULATION).model());
+    }
+
+    @Test void simulationFollowsTheExtractionRouteUntilItHasItsOwn() {
+        var properties = new OpenAIProperties();
+        properties.setModel("gpt-5.2");
+        properties.setUrl("http://localhost/chat");
+        var extraction = new OpenAIProperties.InferenceRoute();
+        extraction.setModel("gpt-5.6-luna");
+        properties.getRoutes().put(InferencePurpose.EXTRACTION, extraction);
+        assertEquals("gpt-5.6-luna", InferenceRouting.resolve(properties, InferencePurpose.SIMULATION).model());
+        var simulation = new OpenAIProperties.InferenceRoute();
+        simulation.setModel("gpt-6-luna");
+        properties.getRoutes().put(InferencePurpose.SIMULATION, simulation);
+        assertEquals("gpt-6-luna", InferenceRouting.resolve(properties, InferencePurpose.SIMULATION).model());
+        assertEquals("gpt-5.6-luna", InferenceRouting.resolve(properties, InferencePurpose.EXTRACTION).model());
+    }
+
     @Test void invalidEffortDeadlineAndAzureDeploymentCombinationsFailBeforeDispatch() {
         var properties = new OpenAIProperties();
         properties.setModel("gpt-4o-mini");

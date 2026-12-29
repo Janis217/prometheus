@@ -45,6 +45,12 @@ public class OpenAILanguageModelGateway implements LanguageModelGateway {
 
     private final OpenAIProperties properties;
     private final GuardInferenceExecutor guardExecutor;
+    // Credentials are loaded at startup. Do not keep offering a rejected key to the pilot.
+    private volatile boolean credentialRejected;
+
+    public static final class CredentialRejected extends IllegalStateException {
+        public CredentialRejected() { super("The inference provider rejected the configured credential."); }
+    }
 
     public OpenAILanguageModelGateway(OpenAIProperties properties) {
         this(properties, null);
@@ -61,7 +67,11 @@ public class OpenAILanguageModelGateway implements LanguageModelGateway {
 
     public boolean hasCredentials() {
         String key = properties.getKey();
-        return key != null && !key.isBlank() && !"Bearer null".equals(key) && !"Bearer".equals(key.strip());
+        return !credentialRejected && key != null && !key.isBlank() && !"Bearer null".equals(key) && !"Bearer".equals(key.strip());
+    }
+
+    public String modelFor(InferencePurpose purpose) {
+        return InferenceRouting.resolve(properties, purpose).model();
     }
 
     @Override public GuardInferenceOptions guardInferenceOptions() {
@@ -120,6 +130,10 @@ public class OpenAILanguageModelGateway implements LanguageModelGateway {
                     .build();
             requests++;
             HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                credentialRejected = true;
+                throw new CredentialRejected();
+            }
             if (response.statusCode() != HttpURLConnection.HTTP_OK) {
                 throw new IllegalStateException("Inference provider returned HTTP " + response.statusCode()
                         + "; check account access, configured route and provider limits");

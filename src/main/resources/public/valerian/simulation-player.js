@@ -1,9 +1,10 @@
 import {renderThinking,showThinking,saveThinking} from './thinking-panel.js?v=nearby-20';
 import {roomIcon,drawRoomIcon,drawWalls,drawWindows} from './room-icons.js?v=nearby-20';
 import {renderRobotMap,mapLegend} from './robot-map.js?v=nearby-20';
-import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,pilotMessage,applyPilotChoice,announcePlan} from './room-simulation.js?v=nearby-20';
+import {inside,robotMapSnapshot,startSimulation,act,stepSimulation,relocationDestinations,simulationPilotTurn,pilotMessage,applyPilotChoice,announcePlan} from './room-simulation.js?v=coord-1';
+import {score,assessSpecification} from './mission-scoring.js?v=coord-1';
 import {floorAt,windowsAt,candidateAt,isRelocatableObstacle} from './room-world.js?v=nearby-20';
-import {parseScenario,runDocument} from './room-artifacts.js?v=nearby-20';
+import {parseScenario,runDocument,movementMetrics} from './room-artifacts.js?v=coord-1';
 import {taskSpecification} from './task-specification.js?v=nearby-20';
 import {askPilot} from './pilot-request.js?v=nearby-20';
 import {pilotThought,plannerThought,beforeStep} from './robot-thinking.js?v=nearby-20';
@@ -14,6 +15,7 @@ const agentId=new URL(location.href).searchParams.get('mission');
 let accessCode='',snapshot=null,initialRoom=null,specification=null,run=null,timer=null,checking=false,valid=false,version=0;
 try{accessCode=sessionStorage.getItem(accessKey)||'';}catch{/* The player can ask for the code when browser storage is unavailable. */}
 let starting=false;
+let evaluation=null;
 let pilotRequest=null;
 let renderedRun=null;
 // The next step is worked out right after the previous one, so the map can show it before the robot moves.
@@ -21,7 +23,7 @@ let plan=null,thoughts=[],startedAt=null;
 function updateThinking(){
   if(!run||!startedAt)return;
   const finished=run.phase!=='running',current=plan?.sequence===run.sequence&&!finished?plan.thought:null;
-  const state={startedAt,title:snapshot?.savedMission?.name??'',phase:el('player-phase').textContent,finished,
+  const state={startedAt,revision:run.missionRevision,title:snapshot?.savedMission?.name??'',phase:el('player-phase').textContent,finished,
     summary:finished?run.events.at(-1)?.reason??'':'',current,thoughts,
     ...(!el('surroundings').hidden&&run.findings.length?{surroundings:el('surroundings').innerText}:{})};
   renderThinking(state);
@@ -43,15 +45,33 @@ async function fetchReview(){
   if(!response.ok)throw new Error('Unable to load this mission. Check the connection and reload.');
   return response.json();
 }
-function validate(review){
+function validate(review,condition='B'){
   const mission=JSON.parse(review.mission),saved=review.savedMission;
   if(!saved?.room)throw new Error('This mission has no saved room. Return to mission setup and choose one.');
   if(saved.configuredRevision!==mission.revision)throw new Error('Mission details changed. Review and save the mission again.');
-  const room=parseScenario(saved.room.configuration),spec=taskSpecification(mission,{savedRoom:saved.room,options:saved.simulationOptions,intent:saved.intent});
+  const selected=condition==='A'?saved.baseline:saved;
+  if(!selected)throw new Error('This mission has no single-prompt specification.');
+  const room=parseScenario(saved.room.configuration),spec=taskSpecification(mission,{savedRoom:saved.room,options:selected.simulationOptions,intent:selected.intent});
   if(spec.specificationStatus!=='reviewable')throw new Error('Complete a supported mission and resolve its safety checks before running.');
   spec.savedMission={id:agentId,name:saved.name,configuredRevision:saved.configuredRevision};
+  if(saved.baseline)spec.condition=condition;
+  spec.clarificationCount=condition==='A'?0:saved.clarificationCount??null;
   return {room,spec};
 }
+function showRoom(review,spec){
+    el('player-room').textContent=`${review.savedMission.room.name} · revision ${review.savedMission.room.revision}${spec.intent&&(spec.intent.target!=='printed_fire_indicator'||spec.intent.additionalTargets?.length)?' · Find '+targetNames(spec.intent):''}${review.aiSimulation?' · AI pilot':''}${spec.intent?.instructions?` · ${spec.intent.instructions}`:''}`;
+}
+function describeCondition(){
+  const {spec}=validate(snapshot,el('condition').value);
+  showRoom(snapshot,spec);
+  specification=spec;
+  const options=spec.simulationOptions;
+  el('condition-description').textContent=[targetNames(spec.intent),options.searchGoal==='first'?'First finding':'All reachable',
+    options.evidence,options.doors==='avoid_closed'?'Avoid closed doors':spec.intent.hardConstraints.skipLockedDoors?'Skip locked doors':'Try doors',
+    options.startWithDoorTools?'Carry tools':'',spec.intent.hardConstraints.stopOnSmoke?'Stop in smoke':'',spec.intent.instructions,
+    snapshot.aiSimulation?'AI decisions can vary even with the same seed.':'Local planner'].filter(Boolean).join(' · ');
+}
+el('condition').onchange=()=>{describeCondition();renderSurroundings();};
 function signature(review){const mission=JSON.parse(review.mission);return JSON.stringify([mission.revision,review.aiSimulation===true,mission.simulationOnly===true,mission.approvalState==='blocked',mission.missingInformation,review.savedMission]);}
 async function load(){
   const generation=++version;stopTimer();valid=false;run=null;el('robot-map').replaceChildren();el('player').hidden=true;el('thinking-panel').hidden=true;el('reload-mission').hidden=true;
@@ -61,8 +81,11 @@ async function load(){
   try{
     const review=await fetchReview();if(generation!==version)return;
     const {room,spec}=validate(review);snapshot=review;initialRoom=room;specification=spec;valid=true;
+    el('compare-runs').hidden=!review.savedMission.baseline;
+    el('condition').value='B';
+    if(review.savedMission.baseline)describeCondition();
     el('player-access').hidden=true;el('player').hidden=false;el('player-title').textContent=review.savedMission.name;
-    el('player-room').textContent=`${review.savedMission.room.name} · revision ${review.savedMission.room.revision}${spec.intent&&(spec.intent.target!=='printed_fire_indicator'||spec.intent.additionalTargets?.length)?' · Find '+targetNames(spec.intent):''}${review.aiSimulation?' · AI pilot':''}${review.savedMission.intent?.instructions?` · ${review.savedMission.intent.instructions}`:''}`;
+    showRoom(review,spec);
     el('player-status').textContent='';
     showThinking(agentId);el('thinking-panel').hidden=false;
     document.title=`${review.savedMission.name} · Simulation`;render();
@@ -141,7 +164,7 @@ function renderRelocation(){
   el('relocate-obstacle').disabled=!target||!tiles.length;
 }
 function renderSurroundings(){
-  const intent=specification?.intent,panel=el('surroundings'),list=el('nearby-findings');
+  const intent=run?.specification.intent??specification?.intent,panel=el('surroundings'),list=el('nearby-findings');
   panel.hidden=!valid||!intent?.nearbyRadius;
   list.replaceChildren();
   if(panel.hidden)return;
@@ -207,6 +230,29 @@ function render(){
   }
   el('next-step').textContent=run?.phase==='running'&&plan?.sequence===run.sequence?plan.thought.next?`Next: ${plan.thought.next}. ${plan.thought.goal}`:'The AI is choosing the next direction…':'';
   const active=run?.phase==='running';
+  el('condition').disabled=el('room-seed').disabled=starting||active||!valid;
+  el('coordination-stage').textContent=!valid?'':active?'4 / 5 - Execution':run?'5 / 5 - Reflection':'3 / 5 - Planning complete. Press Start to begin.';
+  el('reflection').hidden=!run||active;
+  if(run&&!active){
+    const {moves,turns,observations,failedActions,returnedToStart}=movementMetrics(run);
+    const {searchGoal,evidence}=run.specification.simulationOptions;
+    el('run-expected').textContent='Requested '+(searchGoal==='first'?'first match':'all reachable matches')+
+      ' for '+targetNames(run.specification.intent)+' with '+(evidence==='photo'?'photos':'observations')+
+      '. '+[run.specification.intent?.hardConstraints.stopOnSmoke?'Stop if smoke appears.':'',
+        run.specification.simulationOptions.doors==='avoid_closed'?'Avoid closed doors.':
+          run.specification.intent?.hardConstraints.skipLockedDoors?'Skip locked doors.':'',
+        run.initialInventory.doorTools?'Carry tools from entry.':'',nearbyDescription(run.specification.intent),
+        run.specification.intent?.instructions].filter(Boolean).join(' ');
+    el('run-observed').textContent=[run.confirmed.length+' findings',run.photographed.length+' photos',observations+' observations',
+      failedActions+' unsuccessful actions',run.skippedLockedDoors.length+' locked doors skipped',
+      run.autonomousSteps+' steps',moves+' moves',turns+' turns',run.elapsedSeconds+' simulated seconds',
+      returnedToStart?'at entry':'away from entry'].join(' / ');
+    el('run-outcome').textContent=valid?run.events.at(-1)?.reason??'':'The saved mission changed. Reload to review it.';
+    el('reflection-title').textContent='Reflection'+(run.specification.condition?' · '+(run.specification.condition==='A'?'Single prompt':'Guided')+
+      (run.specification.seed!=null?' · seed '+run.specification.seed:' · randomized'):'');
+    el('adjust-mission').hidden=!valid||!snapshot?.savedMission?.intent;
+    el('adjust-mission').href='cockpit.html?setup=mission&agentId='+encodeURIComponent(agentId)+'&revise='+run.missionRevision;
+  }
   const phases={running:timer===null?'Paused':run?.returning?'Returning to entry':'Running',completed:'Completed',partial:'Partial results',blocked:'Blocked',failed:'Failed',not_found:'No finding',stopped:'Stopped',invalidated:'Mission changed'};
   el('player-phase').textContent=run?phases[run.phase]||run.phase:valid?'Ready':'Unavailable';
   el('start').disabled=!valid||active||starting;el('start').textContent=run&&!active?'Start again':'Start';el('pause').disabled=!active;el('pause').textContent=active&&timer===null?'Resume':'Pause';el('stop').disabled=!active;
@@ -230,9 +276,20 @@ function render(){
     detail.textContent=formatWorldChanges(event)+event.response.message;item.append(step,action,outcome,detail);
     const details=document.createElement('details'),summary=document.createElement('summary'),data=document.createElement('pre');
     details.dataset.detailKey=`${event.sequence}-result`;details.open=openDetails.has(details.dataset.detailKey);
-    summary.textContent='Result';data.textContent=JSON.stringify({data:event.response.data,pose:event.response.poseAfter,retryable:event.response.retryable,
+    summary.textContent='Result';data.textContent=JSON.stringify({observedBefore:event.perception,data:event.response.data,pose:event.response.poseAfter,retryable:event.response.retryable,
       ...(event.worldChanges?.length?{worldChanges:event.worldChanges}:{})},null,2);
     details.append(summary,data);item.append(details);
+    if(event.pilotDecision){
+      const trace=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
+      trace.dataset.detailKey=event.sequence+'-pilot';
+      trace.open=openDetails.has(trace.dataset.detailKey);
+      const {asked,input,choice,reason}=event.pilotDecision;
+      label.textContent=(asked?'AI pilot decision':'Controller selected')+' · '+(choice+1)+' of '+input.candidates.length+
+        ' · '+input.candidates[choice].action+(reason?' · '+reason:'');
+      if(trace.open)body.textContent=JSON.stringify(event.pilotDecision,null,2);
+      trace.ontoggle=()=>{if(trace.open&&!body.textContent)body.textContent=JSON.stringify(event.pilotDecision,null,2);};
+      trace.append(label,body);item.append(trace);
+    }
     if(event.decision)item.append(routeDetails(event,openDetails.has(`${event.sequence}-route`)));
     return item;
   }));
@@ -251,14 +308,14 @@ async function think(){
   const request=new AbortController();pilotRequest=request;
   try{
     const input=simulationPilotTurn(run),asked=input.candidates.length>1;
-    let choice=0,reason=null;
+    let choice=0,reason=null,model=null;
     if(asked){
       announcePlan(run,null);
       plan={sequence,ready:false,thought:{...pilotThought(run,input,null),step:sequence+1}};
       el('player-status').textContent='AI pilot is choosing the next action…';
       render();
       const body=JSON.stringify(pilotMessage(input));
-      ({choice,reason=null}=await askPilot(()=>fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{
+      ({choice,reason=null,model=null}=await askPilot(()=>fetch(`/demo/agents/${encodeURIComponent(agentId)}/simulation-pilot`,{
         method:'POST',signal:request.signal,headers:{'Content-Type':'application/json','X-Prometheus-Access-Code':accessCode},
         body,
       }),{signal:request.signal}));
@@ -268,6 +325,7 @@ async function think(){
     if(!Number.isSafeInteger(choice)||!input.candidates[choice])throw new Error('AI pilot returned an invalid action. Resume to retry.');
     announcePlan(run,input.candidates[choice]);
     plan={sequence,ready:true,action:input.candidates[choice],trigger:asked?'ai_simulation':'simulation_guidance',
+      pilotDecision:{asked,input:structuredClone(pilotMessage(input)),choice,reason,model},
       thought:{...pilotThought(run,input,choice,{asked,reason}),step:sequence+1}};
     render();
   }catch(error){
@@ -281,7 +339,7 @@ function pilotTick(){
   if(plan?.sequence!==run.sequence||!plan.ready){void think();return;}
   const {action,trigger,thought}=plan;
   try{
-    const event=applyPilotChoice(run,action,trigger);remember(event,thought);
+    const event=applyPilotChoice(run,action,trigger);event.pilotDecision=plan.pilotDecision;remember(event,thought);
     if(run.phase!=='running'){stopTimer();el('player-status').textContent=event.reason;render();return;}
   }catch(error){plan=null;stopTimer();el('player-status').textContent=error.message;render();return;}
   render();void think();
@@ -292,13 +350,18 @@ el('start').onclick=async()=>{
   if(!valid||starting||run?.phase==='running')return;
   const generation=version;
   try{
-    if(specification.simulationOnly){
-      starting=true;el('start').disabled=true;
+    if(snapshot.savedMission.baseline&&!el('room-seed').reportValidity())return;
+    if(specification.simulationOnly||snapshot.savedMission.baseline){
+      starting=true;el('start').disabled=el('condition').disabled=el('room-seed').disabled=true;
       const latest=await fetchReview();
       if(!valid||generation!==version)return;
       if(signature(latest)!==signature(snapshot)){fail(changedMission);return;}
     }
-    run=startSimulation(initialRoom,specification);
+    const {spec}=validate(snapshot,el('condition').value);
+    if(spec.intent?.instructions&&!snapshot.aiSimulation)throw Error('Movement instructions require an AI pilot. Enable the pilot or revise the mission.');
+    const seed=spec.condition&&el('room-seed').value!==''?el('room-seed').valueAsNumber:null;
+    run=startSimulation(initialRoom,spec,{seed});
+    evaluation=null;el('brief-file').value='';el('brief-result').textContent='';
     plan=null;thoughts=[];startedAt=Date.now();
     if(snapshot.aiSimulation)run.specification.controller='ai';
     act(run,'observe',null,'simulation_start');
@@ -330,8 +393,27 @@ el('player-access-form').onsubmit=event=>{
   try{sessionStorage.setItem(accessKey,accessCode);}catch{/* Keep the code in memory for this tab. */}
   void load();
 };
+el('brief-file').onchange=async event=>{
+  const current=run,file=event.target.files[0];
+  evaluation=null;el('brief-result').textContent='';
+  if(!file)return;
+  try{
+    if(file.size>65536)throw Error('Choose a brief under 64 KB.');
+    const brief=JSON.parse(await file.text());
+    if(run!==current||!valid)return;
+    const metrics=score(runDocument(run),brief);
+    evaluation={brief,metrics,fields:assessSpecification(run.specification,brief)};
+    el('brief-result').textContent=[
+      metrics.specificationMatch?'Specification matched':'Specification differed',
+      metrics.fulfilled?'Human intention fulfilled':'Human intention missed',
+      metrics.found+' of '+metrics.targets+' targets found',metrics.evidenceMatches+' matching evidence records',
+      metrics.constraintsMet?'Constraints respected':'Constraint violation'].join(' · ');
+  }catch(error){if(run===current)el('brief-result').textContent=error.message;}
+};
 el('export-run').onclick=()=>{
-  const payload=runDocument(run,{paused:timer===null}),url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+'\n'],{type:'application/json'}));
+  const payload=runDocument(run,{paused:timer===null});
+  if(evaluation)payload.evaluation=evaluation;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+'\n'],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;link.download='prometheus-room-run.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 const poll=setInterval(async()=>{

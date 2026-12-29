@@ -12,6 +12,9 @@ public final class InferenceRouting {
 
     public static Route resolve(OpenAIProperties properties, InferencePurpose purpose) {
         OpenAIProperties.InferenceRoute override = properties.getRoutes().get(purpose);
+        if (override == null && purpose == InferencePurpose.SIMULATION) {
+            override = properties.getRoutes().get(InferencePurpose.EXTRACTION);
+        }
         String model = value(override == null ? null : override.getModel(), properties.getModel());
         boolean azure = "azureopenai".equals(properties.getOpenaivsazureopenai());
         if (azure && model == null) model = "azure-deployment";
@@ -43,7 +46,7 @@ public final class InferenceRouting {
         if (effort != null) {
             Set<String> supported = lower.startsWith("gpt-5.6")
                     ? Set.of("none", "low", "medium", "high", "xhigh", "max")
-                    : lower.startsWith("gpt-5.2") || lower.startsWith("gpt-5.1")
+                    : lower.startsWith("gpt-5.2") || lower.startsWith("gpt-5.1") || lower.startsWith("gpt-6-luna")
                     ? Set.of("none", "low", "medium", "high", "xhigh")
                     : lower.startsWith("gpt-6") ? Set.of("low", "medium", "high", "xhigh", "max")
                     : reasoning ? Set.of("low", "medium", "high") : Set.of();

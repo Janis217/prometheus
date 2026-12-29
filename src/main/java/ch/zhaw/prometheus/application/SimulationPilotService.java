@@ -81,7 +81,7 @@ public class SimulationPilotService {
     }
 
     public record Turn(int revision, JsonNode observation, List<JsonNode> candidates) {}
-    public record Decision(int choice, String reason) {}
+    public record Decision(int choice, String reason, String model) {}
 
     public Decision choose(UUID agent, String code, Turn turn) {
         var current = review.read(agent, code);
@@ -94,7 +94,7 @@ public class SimulationPilotService {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         try {
-            var result = InferenceResult.json(gateway.infer(InferenceRequest.structured(InferencePurpose.EXTRACTION, List.of(PromptMessage.system(INSTRUCTIONS), PromptMessage.user(
+            var result = InferenceResult.json(gateway.infer(InferenceRequest.structured(InferencePurpose.SIMULATION, List.of(PromptMessage.system(INSTRUCTIONS), PromptMessage.user(
                     "{\"observation\":" + turn.observation() + ",\"candidates\":" + turn.candidates() + "}")), CHOICE)));
             var choice = result.getAsJsonObject().get("choice").getAsJsonPrimitive();
             if (!choice.isNumber()) throw new IllegalArgumentException();
@@ -103,7 +103,9 @@ public class SimulationPilotService {
             // The reason is only shown to the operator. A missing one never stops the robot.
             var reason = result.getAsJsonObject().get("reason");
             String text = reason != null && reason.isJsonPrimitive() ? reason.getAsString().strip() : "";
-            return new Decision(index, text.isEmpty() ? null : text.substring(0, Math.min(text.length(), 300)));
+            String model = gateway instanceof OpenAILanguageModelGateway provider
+                    ? provider.modelFor(InferencePurpose.SIMULATION) : null;
+            return new Decision(index, text.isEmpty() ? null : text.substring(0, Math.min(text.length(), 300)), model);
         } catch (RuntimeException invalid) {
             LOGGER.warn("AI pilot gave no usable action: {}", invalid.toString());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI could not select a simulator action.");

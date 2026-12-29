@@ -91,8 +91,8 @@ class MissionChatDialogueTest {
         assertNull(result.feedback().review());
     }
 
-    @Test void unansweredQuestionsEndInDefaultsAfterThreeRounds() {
-        var draft = new HashMap<>(Map.of("questionsAsked", "3"));
+    @Test void unansweredQuestionsEndInDefaultsAtTheQuestionLimit() {
+        var draft = new HashMap<>(Map.of("questionsAsked", "4"));
         var result = say("whatever", draft, answer("{\"target\":null}", "[]", "\"Once more?\"", "[]", "null"));
         assertEquals("review", result.feedback().status());
         assertEquals("printed_fire_indicator", result.feedback().review().intent().target());
@@ -128,17 +128,15 @@ class MissionChatDialogueTest {
         assertEquals("chair", mixed.draft().get("target"));
     }
 
-    @Test void theModelSeesTheRoomContentsAndConversationButNoPositions() {
+    @Test void theModelSeesTheConversationButNothingHiddenInTheRoom() {
         say("go search", Map.of(), answer("{\"target\":null}", "[]", "\"What?\"", "[]", "null"));
         var request = ArgumentCaptor.forClass(InferenceRequest.class);
         org.mockito.Mockito.verify(gateway).infer(request.capture());
         JsonObject context = JsonParser.parseString(request.getValue().messages().getLast().getContent()).getAsJsonObject();
         var room = context.getAsJsonObject("selectedSimulationRoom");
-        assertEquals(1, room.getAsJsonObject("contents").get("locked door").getAsInt());
-        assertEquals(1, room.getAsJsonObject("contents").get("chair").getAsInt());
-        assertFalse(room.has("objects"));
+        assertEquals(java.util.Set.of("name", "revision", "shape", "width", "height"), room.keySet());
         assertEquals("Hello", context.getAsJsonArray("history").get(0).getAsJsonObject().get("text").getAsString());
-        assertEquals(3, context.get("questionsLeft").getAsInt());
+        assertEquals(4, context.get("questionsLeft").getAsInt());
     }
 
     @Test void aShortAnswerGetsTheActualQuestionAndOrderedChoices() {
@@ -166,10 +164,12 @@ class MissionChatDialogueTest {
         var result = say("Find every chair", Map.of(), answer("{\"target\":\"chair\",\"searchGoal\":\"all\"}",
                 "[]", "null", "[]", "null"));
         assertEquals("clarify", result.feedback().status());
-        assertEquals(List.of("Take a photo", "Observation only"), result.suggestions());
+        assertEquals(MissionChatFeedback.answers("evidence"), result.suggestions());
         assertNull(result.feedback().review());
-        var next = say("Observation only", result.draft(),
+        var closing = say("Observation only", result.draft(),
                 answer("{\"evidence\":\"observation\"}", "[]", "null", "[]", "null"));
+        assertEquals(MissionChatFeedback.LAST_QUESTION, closing.feedback().message());
+        var next = say("No", closing.draft(), answer("{}", "[]", "null", "[]", "null"));
         assertEquals("all", next.feedback().review().simulationOptions().searchGoal());
         assertEquals("observation", next.feedback().review().simulationOptions().evidence());
         assertEquals("chair", next.feedback().review().intent().target());
@@ -214,7 +214,7 @@ class MissionChatDialogueTest {
     }
 
     @Test void unsupportedRequestsRemainBlockedUntilWithdrawnEvenAtTheQuestionLimit() {
-        var result = say("Find a chair and carry it outside", Map.of("questionsAsked", "3"),
+        var result = say("Find a chair and carry it outside", Map.of("questionsAsked", "4"),
                 answer("{\"target\":\"chair\"}", "[]", "null", "[]", "\"carry it outside\""));
         assertEquals("unsupported", result.feedback().status());
         assertNull(result.feedback().review());
@@ -231,7 +231,7 @@ class MissionChatDialogueTest {
         var response = JsonParser.parseString(answer("{}", "[]", "null", "[]", "null")).getAsJsonObject();
         response.add("conflicts", JsonParser.parseString("[\"evidence\"]"));
         var result = say("Take photos but do not take any photos",
-                Map.of("target", "chair", "evidence", "photo", "questionsAsked", "3"), response.toString());
+                Map.of("target", "chair", "evidence", "photo", "questionsAsked", "4"), response.toString());
         assertEquals("clarify", result.feedback().status());
         assertNull(result.feedback().review());
         var fixed = say("Observation only", result.draft(), answer("{\"evidence\":\"observation\"}", "[]", "null", "[]", "null"));
@@ -252,5 +252,56 @@ class MissionChatDialogueTest {
                 answer("{\"target\":[\"alarm\"],\"searchGoal\":\"first\"}", "[]", "null", "[]", "null"));
         assertEquals("alarm", corrected.feedback().review().intent().target());
         assertNull(corrected.feedback().review().intent().additionalTargets());
+    }
+
+    @Test void theFirstExtractionGivesTheBaselineWithoutASecondModelCall() {
+        var result = say("Find the fire. Skip locked doors.", Map.of(), answer("""
+                {"target":["printed_fire_indicator"],"skipLockedDoors":"true"}
+                """, "[]", "\"First or all?\"", "[\"Stop at the first\",\"Search for all\"]", "null"), List.of(), List.of());
+        org.mockito.Mockito.verify(gateway, org.mockito.Mockito.times(1)).infer(any());
+        assertEquals("clarify", result.feedback().status());
+        assertNull(result.feedback().review());
+        assertEquals(1, result.clarificationCount());
+        var baseline = result.baseline();
+        assertTrue(baseline.intent().hardConstraints().skipLockedDoors(), "explicit parts of the prompt are kept");
+        assertEquals("first", baseline.simulationOptions().searchGoal());
+        var next = say("Note all without photos", result.draft(), answer("{\"evidence\":\"observation\",\"searchGoal\":\"all\"}",
+                "[]", "null", "[]", "null"), List.of(new MissionChatService.Message("operator", "Find the fire. Skip locked doors."),
+                new MissionChatService.Message("robot", result.feedback().message())), result.suggestions());
+        assertEquals("all", next.feedback().review().simulationOptions().searchGoal());
+        assertNull(next.baseline());
+        assertEquals(1, next.clarificationCount());
+    }
+
+    @Test void aCompleteRequestIsNotHeldUpByAnUnnecessaryModelQuestion() {
+        var result = say("Photograph every chair", Map.of(), answer("{\"target\":[\"chair\"],\"searchGoal\":\"all\",\"evidence\":\"photo\"}",
+                "[]", "\"How fast should I go?\"", "[\"Slow\",\"Fast\"]", "null"), List.of(), List.of());
+        assertEquals("review", result.feedback().status());
+        assertEquals(result.feedback().review(), result.baseline());
+        assertEquals(0, result.clarificationCount());
+    }
+
+    @Test void valuesTheModelDerivedAreNotShownAsOperatorStatements() {
+        var response = JsonParser.parseString(answer("{\"target\":[\"chair\"],\"searchGoal\":\"all\",\"evidence\":\"photo\"}",
+                "[]", "null", "[]", "null")).getAsJsonObject();
+        response.add("implied", JsonParser.parseString("[\"searchGoal\"]"));
+        var sources = new HashMap<String, String>();
+        say("Photograph chairs", Map.of(), response.toString(), List.of(), List.of()).choices()
+                .forEach(choice -> sources.put(choice.field(), choice.source()));
+        assertEquals("prompt", sources.get("evidence"));
+        assertEquals("implied", sources.get("searchGoal"));
+        assertEquals("default", sources.get("carefulness"));
+    }
+
+    @Test void anUnsupportedOrContradictoryFirstExtractionHasNoBaseline() {
+        var unsupported = say("Find a chair and carry it out", Map.of(), answer("{\"target\":[\"chair\"]}", "[]", "null", "[]",
+                "\"carry it out\""), List.of(), List.of());
+        assertNull(unsupported.baseline());
+        assertTrue(unsupported.baselineNote().contains("carry it out"));
+        var response = JsonParser.parseString(answer("{\"target\":[\"chair\"]}", "[]", "null", "[]", "null")).getAsJsonObject();
+        response.add("conflicts", JsonParser.parseString("[\"evidence\"]"));
+        var conflict = say("Photograph a chair without photos", Map.of(), response.toString(), List.of(), List.of());
+        assertNull(conflict.baseline());
+        assertEquals(MissionChatFeedback.answers("evidence"), conflict.suggestions());
     }
 }

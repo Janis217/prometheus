@@ -101,6 +101,16 @@ export function loadRoom(storage,agentId){
   return parseScenario(text);
 }
 
+export function movementMetrics(run){
+  const start=run.specification.room.configuration.robot;
+  const count=action=>run.events.filter(event=>event.success&&event.action===action).length;
+  return {moves:count('move'),turns:count('turn'),observations:count('record_observation'),
+    doorInteractions:run.events.filter(e=>['open_door','use_door_tools'].includes(e.action)).length,
+    toolUses:count('use_door_tools'),relocations:count('relocate_obstacle'),
+    successfulActions:run.events.filter(e=>e.success).length,failedActions:run.events.filter(e=>!e.success).length,
+    returnedToStart:start.x===run.room.robot.x&&start.y===run.room.robot.y};
+}
+
 export function runDocument(run,{paused=false}={}){
   if(!run||!run.specification?.room?.configuration)throw new Error('Start a simulation before exporting its run.');
   const decisions=run.events.filter(event=>event.decision);
@@ -108,9 +118,13 @@ export function runDocument(run,{paused=false}={}){
     exportedAt:new Date().toISOString(),phase:run.phase,paused:run.phase==='running'&&paused,
     finished:run.phase!=='running',missionRevision:run.missionRevision,roomRevision:run.roomRevision,
     specification:structuredClone(run.specification),initialRoom:validatedRoom(run.specification.room.configuration),
+    initialInventory:{...run.initialInventory},
     finalState:{robot:{...run.room.robot},smoke:run.room.smoke,objects:structuredClone(run.room.objects),inventory:{...run.inventory},
       damage:structuredClone(run.damage),immovableObstacleIds:[...run.immovableObstacles]},
-    summary:{eventCount:run.events.length,autonomousSteps:run.autonomousSteps,routeDecisionCount:decisions.length,
+    summary:{...movementMetrics(run),controller:run.specification.controller??'local',eventCount:run.events.length,autonomousSteps:run.autonomousSteps,routeDecisionCount:decisions.length,
+      models:[...new Set(run.events.map(e=>e.pilotDecision?.model).filter(Boolean))],
+      aiDecisions:run.events.filter(e=>e.pilotDecision?.asked).length,
+      clarificationCount:run.specification.clarificationCount??null,
       elapsedSeconds:run.elapsedSeconds,visitedCells:run.visited.length,observedCells:run.known.length,
       scannedHeadings:Object.values(run.scanned).reduce((total,headings)=>total+headings.length,0),
       replanCount:decisions.filter(event=>event.decision.replan).length,photos:[...run.photographed],findings:[...run.confirmed],

@@ -11,8 +11,7 @@ public final class DisasterMissionFixture {
         if (messages.getFirst().getContent().contains("Extract a disaster inspection mission draft")) {
             var context = JsonParser.parseString(messages.getLast().getContent()).getAsJsonObject();
             String message = context.get("operatorMessage").getAsString();
-            if (message.equals("Find this room's indicator.") && context.getAsJsonObject("selectedSimulationRoom")
-                    .get("containsPrintedFireIndicator").getAsBoolean()) return JsonParser.parseString("""
+            if (message.equals("Find this room's indicator.")) return JsonParser.parseString("""
                     {"objective":"Find printed fire indicator","target":"printed_fire_indicator","ready":"true"}
                     """);
             if (message.equals("Report the finding with a simulated photo.") && context.getAsJsonObject("previousDraft")

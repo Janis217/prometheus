@@ -2,6 +2,7 @@ package ch.zhaw.prometheus.model.disaster;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,7 @@ import ch.zhaw.prometheus.model.Storage;
 public final class SavedMissionDetails {
     public static final String KEY = "saved_mission";
     private static final String CHUNK = KEY + ".room.";
+    private static final String BASELINE = KEY + ".baseline.";
     public record Room(String id, int revision, String name, String configuration) {}
     public record SimulationOptions(double version, String searchGoal, String evidence, String doors, double stepLimit,
             boolean startWithDoorTools) {
@@ -52,11 +54,16 @@ public final class SavedMissionDetails {
         }
         public List<IntentIssue> issues() { return issues; }
     }
-    public record Input(String name, Room room, SimulationOptions simulationOptions, MissionIntent intent) {
+    public record Baseline(String initialMessage, MissionIntent intent, SimulationOptions simulationOptions) {}
+    public record Input(String name, Room room, SimulationOptions simulationOptions, MissionIntent intent, Baseline baseline, Integer clarificationCount) {
+        public Input(String name, Room room, SimulationOptions options, MissionIntent intent, Baseline baseline) {
+            this(name, room, options, intent, baseline, null);
+        }
+        public Input(String name, Room room, SimulationOptions options, MissionIntent intent) { this(name, room, options, intent, null); }
         public Input(String name, Room room) { this(name, room, null); }
         public Input(String name, Room room, SimulationOptions options) { this(name, room, options, null); }
     }
-    public record Saved(String name, Room room, int configuredRevision, SimulationOptions simulationOptions, MissionIntent intent) {}
+    public record Saved(String name, Room room, int configuredRevision, SimulationOptions simulationOptions, MissionIntent intent, Baseline baseline, Integer clarificationCount) {}
     private static final Set<String> LEVELS = Set.of("low", "balanced", "high");
     /** Everything the simulated camera can recognise. Keep in step with searchTargets in simulation-actions.js. */
     public static final Set<String> TARGETS = Set.of("printed_fire_indicator", "picture", "chair", "table", "bin", "cabinet", "door", "window",
@@ -154,7 +161,17 @@ public final class SavedMissionDetails {
         validateIntent(input.intent(), selected, input.simulationOptions());
         if (input.intent() != null && input.simulationOptions() == null && Boolean.TRUE.equals(input.intent().hardConstraints().avoidClosedDoors()))
             options = new SimulationOptions(1, options.searchGoal(), options.evidence(), "avoid_closed", options.stepLimit());
-        return new Input(name(input.name()), new Room(selected.id(), selected.revision(), name(selected.name()), layout), options, input.intent());
+        var baseline = input.baseline();
+        if (baseline != null) {
+            if (input.intent() == null || baseline.intent() == null || baseline.simulationOptions() == null
+                    || baseline.initialMessage() == null || baseline.initialMessage().isBlank() || baseline.initialMessage().length() > 2000)
+                throw new IllegalArgumentException("Incomplete single-prompt mission.");
+            validateIntent(baseline.intent(), selected, validateOptions(baseline.simulationOptions()));
+        }
+        if (input.clarificationCount() != null && input.clarificationCount() < 0)
+            throw new IllegalArgumentException("Invalid clarification count.");
+        return new Input(name(input.name()), new Room(selected.id(), selected.revision(), name(selected.name()), layout),
+                options, input.intent(), baseline, input.clarificationCount());
     }
     private static String name(String value) {
         if (value == null || value.isBlank() || value.strip().length() > 80) throw new IllegalArgumentException("Invalid name.");
@@ -164,7 +181,7 @@ public final class SavedMissionDetails {
         var validated = validate(input);
         // StorageEntry values are limited to 2048 characters. Canonical layout
         // chunks stay below that limit even after JSON string escaping.
-        for (String key : storage.toMap().keySet()) if (key.startsWith(CHUNK)) storage.remove(key);
+        clear(storage);
         String configuration = validated.room().configuration();
         int chunks = (configuration.length() + 799) / 800;
         var metadata = new JsonObject();
@@ -173,9 +190,18 @@ public final class SavedMissionDetails {
         metadata.addProperty("roomRevision", validated.room().revision());
         metadata.addProperty("roomName", validated.room().name());
         metadata.addProperty("configuredRevision", revision);
+        if (validated.clarificationCount() != null) metadata.addProperty("clarificationCount", validated.clarificationCount());
         metadata.addProperty("chunks", chunks);
         metadata.add("simulationOptions", new Gson().toJsonTree(validated.simulationOptions()));
         if (validated.intent() != null) metadata.add("intent", new Gson().toJsonTree(validated.intent()));
+        if (validated.baseline() != null) {
+            // Arbitrary operator text can expand on escaping or split a surrogate pair.
+            var encoded = Base64.getEncoder().encodeToString(new Gson().toJson(validated.baseline()).getBytes(StandardCharsets.UTF_8));
+            int count = (encoded.length() + 1999) / 2000;
+            metadata.addProperty("baselineChunks", count);
+            for (int i = 0; i < count; i++)
+                storage.put(BASELINE + i, new JsonPrimitive(encoded.substring(i * 2000, Math.min(encoded.length(), (i + 1) * 2000))));
+        }
         storage.put(KEY, metadata);
         for (int i = 0; i < chunks; i++) storage.put(CHUNK + i,
                 new JsonPrimitive(configuration.substring(i * 800, Math.min(configuration.length(), (i + 1) * 800))));
@@ -190,8 +216,18 @@ public final class SavedMissionDetails {
         var input = validate(new Input(string(meta, "name"), new Room(string(meta, "roomId"),
                 integer(meta, "roomRevision"), string(meta, "roomName"), text.toString()),
                 meta.has("simulationOptions") ? readOptions(meta.getAsJsonObject("simulationOptions")) : null,
-                meta.has("intent") ? new Gson().fromJson(meta.get("intent"), MissionIntent.class) : null));
-        return new Saved(input.name(), input.room(), integer(meta, "configuredRevision"), input.simulationOptions(), input.intent());
+                meta.has("intent") ? new Gson().fromJson(meta.get("intent"), MissionIntent.class) : null, readBaseline(storage, meta),
+                meta.has("clarificationCount") ? integer(meta, "clarificationCount") : null));
+        return new Saved(input.name(), input.room(), integer(meta, "configuredRevision"), input.simulationOptions(), input.intent(),
+                input.baseline(), input.clarificationCount());
+    }
+    private static Baseline readBaseline(Map<String, JsonElement> storage, JsonObject meta) {
+        if (!meta.has("baselineChunks")) return null;
+        int count = integer(meta, "baselineChunks");
+        if (count < 1 || count > 16) throw new IllegalArgumentException("Invalid single-prompt mission chunks.");
+        var data = new StringBuilder();
+        for (int i = 0; i < count; i++) data.append(storage.get(BASELINE + i).getAsString());
+        return new Gson().fromJson(new String(Base64.getDecoder().decode(data.toString()), StandardCharsets.UTF_8), Baseline.class);
     }
     private static SimulationOptions readOptions(JsonObject value) {
         return validateOptions(new SimulationOptions(integer(value,"version"),string(value,"searchGoal"),
@@ -199,7 +235,8 @@ public final class SavedMissionDetails {
                 value.has("startWithDoorTools") && bool(value,"startWithDoorTools")));
     }
     public static void clear(Storage storage) {
-        for (String key : storage.toMap().keySet()) if (key.equals(KEY) || key.startsWith(CHUNK)) storage.remove(key);
+        for (String key : storage.toMap().keySet())
+            if (key.equals(KEY) || key.startsWith(CHUNK) || key.startsWith(BASELINE)) storage.remove(key);
     }
     public static String validateConfiguration(String text) {
         if (text == null || text.getBytes(StandardCharsets.UTF_8).length > 65536) throw new IllegalArgumentException("Room exceeds 64 KB.");

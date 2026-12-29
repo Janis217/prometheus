@@ -11,6 +11,18 @@
     <section id="player-access" class="panel" hidden><h1>Open simulation</h1><form id="player-access-form"><label>Access code<input id="player-code" autocomplete="off" required></label><button class="primary" type="submit">Continue</button></form></section>
     <div id="player" hidden>
       <div class="player-heading"><div><h1 id="player-title"></h1><span id="player-room" class="room-preview-label"></span></div><span id="player-phase" class="badge">Ready</span></div>
+      <p id="coordination-stage" class="muted"></p>
+      <div class="actions" id="compare-runs" hidden>
+        <label>Specification for next run
+          <select id="condition">
+            <option value="B">B · Guided mission</option>
+            <option value="A">A · Single prompt</option>
+          </select>
+        </label>
+        <label>Room seed <input type="number" id="room-seed" min="0" max="4294967295" step="1" placeholder="Random"></label>
+        <span>Use the same seed to compare runs.</span>
+        <span id="condition-description" aria-live="polite"></span>
+      </div>
       <div class="player-grid">
         <section class="panel">
           <div class="map-pair">
@@ -30,6 +42,20 @@
         </section>
         <section class="panel"><h2 class="output-title">Step-by-step output</h2><p id="empty-output" class="empty-output">Press Start to begin.</p><ol id="timeline" class="timeline" aria-label="Simulation steps"></ol><button id="export-run" type="button" hidden>Export run report</button></section>
       </div>
+      <section id="reflection" class="panel" aria-labelledby="reflection-title" hidden>
+        <h2 id="reflection-title">Reflection</h2>
+        <p id="run-expected"></p>
+        <p id="run-observed"></p>
+        <p id="run-outcome"></p>
+        <details>
+          <summary>Check the original human intention</summary>
+          <p>Choose an independent evaluation brief in JSON. It stays in this tab and is used only to score the finished run.</p>
+          <label>Evaluation brief <input type="file" id="brief-file" accept=".json,application/json"></label>
+          <p id="brief-result" role="status"></p>
+        </details>
+        <p>Export this run before starting another one. Adjusting the mission opens a draft for review.</p>
+        <a id="adjust-mission" target="_blank" rel="noopener">Adjust mission</a>
+      </section>
       <section id="surroundings" class="panel" aria-labelledby="nearby-title" hidden>
         <h2 id="nearby-title">Surroundings by finding</h2>
         <p id="nearby-description"></p>
@@ -46,7 +72,7 @@
     <noscript><p>Enable JavaScript for this site to open the simulation.</p></noscript>
   </main>
   <script type="module">
-    import('./simulation-player.js?v=nearby-20').catch(() => {
+    import('./simulation-player.js?v=coord-1').catch(() => {
       document.getElementById('player-status').textContent =
         'The simulation scripts could not load. Reload this tab to retry.';
       const reload = document.getElementById('reload-mission');

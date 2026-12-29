@@ -94,6 +94,7 @@ public class MissionReviewService {
             try { details = SavedMissionDetails.validate(input.savedMission()); }
             catch (SavedMissionDetails.InvalidIntent invalid) { throw invalid; }
             catch (RuntimeException invalid) { throw failure(HttpStatus.BAD_REQUEST); }
+            details = keepBaseline(details, SavedMissionDetails.read(agent.getStorage()));
 
             int revision = input.expectedRevision() + 1;
             var draft = new JsonObject();
@@ -151,7 +152,8 @@ public class MissionReviewService {
                 var prior = existing.simulationOptions();
                 var options = selected.intent() == null ? prior : new SavedMissionDetails.SimulationOptions(
                         prior.version(), prior.searchGoal(), prior.evidence(), selected.simulationOptions().doors(), prior.stepLimit(), prior.startWithDoorTools());
-                details = new SavedMissionDetails.Input(selected.name(), selected.room(), options, selected.intent());
+                details = new SavedMissionDetails.Input(selected.name(), selected.room(), options, selected.intent(),
+                        selected.baseline(), selected.clarificationCount());
             }
             if (details != null && details.intent() == null && existing != null && existing.intent() != null
                     && existing.room().equals(details.room())) {
@@ -163,6 +165,7 @@ public class MissionReviewService {
                     // Legacy edits can replace the objective or door policy without supplying a new intent.
                 }
             }
+            details = keepBaseline(details, existing);
             if (details != null) SavedMissionDetails.validateIntentMission(details.intent(), evaluated);
             policy.storage().put(DisasterMission.KEY, evaluated);
             if (policy.storage().containsKey(ROOM_SIMULATION_REVISION)) policy.storage().remove(ROOM_SIMULATION_REVISION);
@@ -170,6 +173,14 @@ public class MissionReviewService {
             agents.saveAndFlush(agent);
             return review(evaluated, agent.getStorage());
         }));
+    }
+
+    /** A revision in the same room stays comparable with the single prompt that started the mission. */
+    private static SavedMissionDetails.Input keepBaseline(SavedMissionDetails.Input details, SavedMissionDetails.Saved existing) {
+        if (details == null || details.intent() == null || details.baseline() != null || existing == null
+                || existing.baseline() == null || !existing.room().equals(details.room())) return details;
+        return new SavedMissionDetails.Input(details.name(), details.room(), details.simulationOptions(), details.intent(), existing.baseline(),
+                details.clarificationCount() == null ? existing.clarificationCount() : details.clarificationCount());
     }
 
     public Review decide(UUID id, String code, String token, Decision input) {

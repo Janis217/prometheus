@@ -56,8 +56,10 @@ inspect safety equipment but cannot operate it.
 
 Put the OpenAI key in the ignored `apikey` file in the project root and restart
 the server from that directory. The file supplies credentials when the server
-has no configured key. With this file and no explicit model or extraction
-route, mission chat and the AI pilot use the `gpt-5.2` extraction route.
+has no configured key. With this file and no explicit model or routes, all text
+inference uses `gpt-6-luna`: the AI pilot with `high` reasoning effort, mission
+chat and everything else with `low`. Set `openai.routes.simulation` to configure
+the AI pilot. Without that route it follows the extraction route.
 Without credentials, a local parser accepts the [example prompts](../README.md#example-prompts)
 and the browser plans the route.
 
